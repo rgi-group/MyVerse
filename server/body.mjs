@@ -10,6 +10,7 @@ export async function createBody({ path, speech, log, onTouch, onStatus, Serial 
   if (path && !SerialPort) log('The serialport package is not installed, so the robot body is off.')
 
   const send = (line) => { if (ready) port.write(`${line}\n`) }
+  const allow = () => send(`E ${motion ? 1 : 0}`)
   const setReady = (v) => { if (ready !== v) { ready = v; onStatus(v) } }
 
   function open() {
@@ -26,19 +27,23 @@ export async function createBody({ path, speech, log, onTouch, onStatus, Serial 
     mine.on('error', (e) => log(`Robot body: ${e.message}`))
     mine.on('close', lost)
     mine.on('data', (chunk) => {
+      if (closed) return
       buffer = (buffer + chunk.toString('latin1')).slice(-256)
       const lines = buffer.split('\n')
       buffer = lines.pop()
       for (const line of lines.map((l) => l.trim())) {
-        if (line === 'R') { setReady(true); send(`E ${motion ? 1 : 0}`) }
+        if (line === 'R') { setReady(true); allow() }
         if (line.startsWith('T ')) onTouch(line.slice(2))
       }
     })
-    mine.open((e) => { if (e) { log(`Robot body not found on ${path}: ${e.message}`); lost() } })
+    mine.open((e) => {
+      if (e) { log(`Robot body not found on ${path}: ${e.message}`); lost() } else if (closed) mine.close()
+    })
   }
   open()
-  // The Arduino stops moving if it hears nothing for 5 seconds.
-  const beat = setInterval(() => send('P'), 2000)
+  // The Arduino stops moving unless it is told "E 1" at least every 5 seconds. Repeating the
+  // setting also means that one lost line cannot leave the motors on after "motion off".
+  const beat = setInterval(allow, 2000)
 
   function hush() {
     clearTimeout(talkTimer)
@@ -51,7 +56,7 @@ export async function createBody({ path, speech, log, onTouch, onStatus, Serial 
     connected: () => ready,
     settings(s) {
       motion = s.motion
-      send(`E ${motion ? 1 : 0}`)
+      allow()
       if (!s.voice) hush()
     },
     react({ mood, say }, settings) {

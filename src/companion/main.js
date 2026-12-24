@@ -3,7 +3,7 @@ import { drawFace, speak } from '../shared/face.js'
 
 const $ = (id) => document.getElementById(id)
 const LIKES = { stars: 'Stars', planets: 'Planets', life: 'Life', build: 'Building' }
-let settings = null, tapped = false
+let settings = null, tapped = false, body = false, lost = false, quiz = null
 
 drawFace($('face'))
 const link = connect((m) => {
@@ -13,17 +13,26 @@ const link = connect((m) => {
     showNova(m.nova)
     if (m.say) $('say').textContent = m.say
     showQuiz(m.quiz)
-    // Speaks only on a phone someone has touched, so a tablet and a phone do not talk over each other.
-    if (m.say && tapped && settings?.voice) speak(m.say)
+    // Speaks only on a phone someone has touched, so a tablet and a phone do not talk over each other,
+    // and not at all when the robot is there to do the talking.
+    if (m.say && tapped && !body && settings?.voice) speak(m.say)
   }
   if (m.t === 'link') {
     $('where').textContent = m.online ? 'Connected to your base station. Everything is stored there, at home.'
       : m.local ? 'No base station found. Progress is stored in this browser only, and shared with the game in this browser.' : 'Lost the base station. Trying again.'
-    if (!m.online && !m.local) $('say').textContent = 'I cannot hear the base station. Trying again.'
+    const gone = !m.online && !m.local
+    if (gone !== lost) {
+      lost = gone
+      $('say').textContent = lost ? 'I cannot hear the base station. Trying again.' : 'There you are! I can hear you again.'
+      showQuiz(quiz)
+    }
   }
+  if (m.t === 'body') { body = m.connected; if (body) speak('') }
+  if (m.t === 'saved') $('unsaved').hidden = m.ok
 })
 
 function showQuiz(q) {
+  quiz = q
   const ask = []
   if (q && !$('say').textContent.includes(q.q)) {
     ask.push(document.createElement('p'))
@@ -50,6 +59,7 @@ function showSettings(s) {
   settings = s
   if (document.activeElement !== $('nickname')) $('nickname').value = s.nickname
   $('voice').checked = s.voice
+  if (!s.voice) speak('')
   $('motion').checked = s.motion
   $('playMinutes').value = String(s.playMinutes)
 }

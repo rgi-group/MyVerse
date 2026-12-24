@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, readFile, mkdir, readdir } from 'node:fs/promises'
+import { mkdtemp, writeFile, readFile, mkdir, readdir, rm } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
 import http from 'node:http'
 import os from 'node:os'
@@ -17,8 +17,8 @@ async function boot(saved) {
   if (saved) await writeFile(file, saved)
   return { dir, file, app: await startServer({ port: 0, dist: path.join(dir, 'dist'), file, log() {} }) }
 }
-function connect(port, origin = `http://localhost:${port}`) {
-  const ws = new WebSocket(`ws://localhost:${port}/ws`, { headers: { origin } })
+function connect(port, origin = `http://localhost:${port}`, host = `localhost:${port}`) {
+  const ws = new WebSocket(`ws://localhost:${port}/ws`, { headers: { origin, host } })
   const seen = [], waiting = []
   ws.on('message', (d) => { seen.push(JSON.parse(d)); for (const w of waiting) w() })
   ws.until = (f) => new Promise((ok) => { const w = () => { const m = seen.find(f); if (m) ok(m) }; waiting.push(w); w() })
@@ -39,8 +39,15 @@ test('game and companion share one universe, and it is saved', async () => {
 
 test('other websites cannot connect', async () => {
   const { app } = await boot()
-  const ws = connect(app.port, 'http://evil.example')
-  await new Promise((ok, bad) => { ws.on('error', ok); ws.on('open', () => bad(new Error('connected'))) })
+  const refused = (ws) => new Promise((ok, bad) => { ws.on('error', ok); ws.on('open', () => bad(new Error('connected'))) })
+  await refused(connect(app.port, 'http://evil.example'))
+  // DNS rebinding: a hostile name pointed at this machine, so Origin and Host agree.
+  await refused(connect(app.port, 'http://evil.example', 'evil.example'))
+  await refused(connect(app.port, `http://${os.hostname()}.evil.example`, `${os.hostname()}.evil.example`))
+  for (const h of ['192.168.1.20:8080', '[::1]:8080', `${os.hostname()}.local:8080`]) {
+    const ws = connect(app.port, `http://${h}`, h)
+    await ws.until((m) => m.t === 'state')
+  }
   await app.close()
 })
 
@@ -50,6 +57,26 @@ test('only files inside dist are served', async () => {
   assert.equal(await get('/'), 200)
   for (const p of ['/../universe.json', '/%2e%2e/universe.json', '/..%2funiverse.json', '/%00', '/%zz']) assert.notEqual(await get(p), 200, p)
   await app.close()
+})
+
+test('settings are on disk before anyone is told', async () => {
+  const { app, file } = await boot()
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'state')
+  phone.send(JSON.stringify({ t: 'settings', motion: false }))
+  await phone.until((m) => m.t === 'settings')
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).settings.motion, false)
+  await app.close()
+})
+
+test('a save that fails is reported, not hidden', async () => {
+  const { app, dir } = await boot()
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'state')
+  await rm(dir, { recursive: true })
+  phone.send(JSON.stringify({ t: 'settings', motion: false }))
+  assert.equal((await phone.until((m) => m.t === 'saved')).ok, false)
+  await assert.rejects(app.close(), /could not be saved/i)
 })
 
 test('a damaged save is kept aside', async () => {
@@ -79,4 +106,33 @@ test('the body protocol: waits for ready, sends moods and speech, reports touche
   assert.deepEqual(touches, ['head'])
   body.close()
   assert.deepEqual(status, [true, false])
+})
+
+test('the body is told again and again whether it may move, and a late open is closed', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const sent = []
+  let port, opened
+  class Serial extends EventEmitter {
+    constructor() { super(); port = this }
+    open(cb) { opened = () => { this.isOpen = true; cb(null) } }
+    write(s) { sent.push(s.trim()) }
+    close() { this.isOpen = false; this.emit('close') }
+  }
+  const make = () => createBody({ path: 'x', Serial, log() {}, onTouch() { sent.push('touch') }, onStatus() {} })
+  let body = await make()
+  opened()
+  port.emit('data', Buffer.from('R\n'))
+  body.settings({ voice: true, motion: false })
+  sent.length = 0
+  t.mock.timers.tick(4000)
+  assert.deepEqual(sent, ['E 0', 'E 0']) // one lost byte cannot leave the motors on
+  body.close()
+
+  body = await make()
+  body.close()
+  sent.length = 0
+  opened()
+  assert.equal(port.isOpen, false)
+  port.emit('data', Buffer.from('R\nT head\n'))
+  assert.deepEqual(sent, [])
 })

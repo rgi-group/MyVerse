@@ -17,7 +17,7 @@ const EVENTS = {
 }
 
 export const MISSIONS = [
-  { id: 'mars', topic: 'planets', tag: 'Mars', text: 'Fly home to the Sun and land on Mars' },
+  { id: 'mars', topic: 'planets', tag: 'land:Mars', text: 'Fly home to the Sun and land on Mars' },
   { id: 'red', topic: 'stars', tag: 'redStar', text: 'Find a red star' },
   { id: 'exo', topic: 'planets', tag: 'exoplanet', text: 'Visit a real planet around another star' },
   { id: 'seed', topic: 'life', tag: 'seed', text: 'Start life on a new world' },
@@ -93,6 +93,7 @@ export function observe(brain, event, now = Date.now(), r = Math.random) {
     brain.interests[rule.topic] += 1
   }
   const tags = [...new Set([event.kind, ...(event.tags ?? [])])]
+  if (event.kind === 'land') tags.push(...tags.slice(1).map((t) => `land:${t}`))
   for (const t of tags) brain.counts[t] = (brain.counts[t] ?? 0) + 1
 
   const say = []
@@ -135,7 +136,7 @@ export function observe(brain, event, now = Date.now(), r = Math.random) {
 
 export function answer(brain, choice, now = Date.now()) {
   const quiz = brain.quiz
-  const fact = quiz && FACTS.find((f) => f.id === quiz.id)
+  const fact = quiz?.options.includes(choice) && FACTS.find((f) => f.id === quiz.id)
   if (!fact) return null
   brain.quiz = null
   const memory = brain.facts[fact.id]

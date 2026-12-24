@@ -9,7 +9,7 @@ The Raspberry Pi runs the game server and Nova's brain. The Arduino handles move
 | Part | Notes |
 |---|---|
 | Raspberry Pi 4 or 5, 2 GB or more, with its official power supply | |
-| Arduino Nano (ATmega328P, new bootloader) | For an old-bootloader clone, use `board = nanoatmega328` in `platformio.ini` |
+| Arduino Nano (ATmega328P, new bootloader) | Many cheap clones have the old bootloader. It can get stuck restarting when the sketch's watchdog resets the board, until USB is unplugged, so replace it with Optiboot first |
 | PCA9685 16-channel servo board | |
 | 4 × MG90S micro servos | Head turn, head tilt, two arms |
 | 16 WS2812B LEDs | Two groups of 4 for the eyes, 8 for the heart, chained in that order |
@@ -44,7 +44,7 @@ pio run -t upload
 
 ## Raspberry Pi
 
-On Raspberry Pi OS 64-bit, with Node 22 or newer installed:
+On Raspberry Pi OS 64-bit, with Node 22.12 or newer installed:
 
 ```sh
 sudo apt install espeak-ng
@@ -77,7 +77,7 @@ WantedBy=multi-user.target
 
 1. Nano only, servo supply off. Open a serial monitor at 9600 baud. It prints `R`. Touch pads print `T head` and `T tummy`.
 2. LEDs. Send `M love`; the eyes turn pink.
-3. One servo with no arm fitted. Send `E 1`, then `P` at least every 5 seconds. It should move gently, then go limp when you stop.
+3. One servo with no arm fitted. Send `E 1` at least every 5 seconds. It should move gently, then go limp when you stop. Send `E 1`, then `E 0`: it should go limp at once.
 4. Fit the arms at 90 degrees. Tighten `LOW_LIMIT` and `HIGH_LIMIT` in `nova.ino` so nothing touches the case.
 5. Connect the Pi.
 
@@ -89,8 +89,8 @@ WantedBy=multi-user.target
 |---|---|
 | `M happy` | Mood: happy, curious, wow, love, think, sleepy |
 | `S 1` / `S 0` | Started / stopped talking |
-| `E 1` / `E 0` | Movement allowed / off |
-| `P` | Still here. After 5 seconds of silence the servos relax |
+| `E 1` | Movement allowed for the next 5 seconds. The Pi repeats it every 2 seconds |
+| `E 0` | Movement off at once. Also repeated, in case a line is lost |
 
 | From the Arduino | Meaning |
 |---|---|

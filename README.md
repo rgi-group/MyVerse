@@ -2,7 +2,7 @@
 
 A 3D space game for children, with a robot friend called Nova who learns alongside them.
 
-- **Explore** a map of 112,397 real stars and 5,030 real planets, then keep going into unmapped space, where stars are imagined and the first person to arrive names them.
+- **Explore** a map of 112,390 real stars and 5,027 real planets, then keep going into unmapped space, where stars are imagined and the first person to arrive names them.
 - **Make life** in the Life Lab: mix a pond, edit DNA letters, let generations adapt to a world, set creatures free and raise babies from two parents.
 - **Build** on any planet with blocks, domes, rockets and telescopes.
 - **Grow Nova.** Nova notices what the child enjoys, picks missions to match, teaches facts and asks about them again days later.
@@ -11,7 +11,7 @@ Nova lives on screen, on a phone, and in a robot body you can build.
 
 ## Try it on a computer
 
-Needs Node 22 or newer.
+Needs Node 22.12 or newer.
 
 ```sh
 npm install
@@ -41,7 +41,7 @@ The biology is a simplified teaching model. Codons, mutation, inheritance and se
 ## Children's privacy
 
 - No accounts, adverts, tracking, camera or microphone. Nothing is sent to the internet by this code. (Some browsers use an online voice for speech; turn Nova's voice off in the companion if that matters.)
-- Children pick names from generated lists, so there is no free text for others to see.
+- Names of stars and creatures come from generated lists. The one thing that can be typed is the explorer's nickname, in the companion's settings. The base station stores it and every device that opens the game at home can see it, so use a nickname, not a real name.
 - Settings sit behind a small sum. That keeps young children out; it is not security. Anyone on the home Wi-Fi can open the game, so do not expose the server to the internet.
 
 Opening the universe to other families needs accounts, moderation and legal work first (COPPA in the US, similar laws elsewhere).

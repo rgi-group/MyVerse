@@ -5,7 +5,7 @@ const KEY = 'myverse-v1'
 // One connection for the game and the companion app. If a base station (the Pi) answers,
 // it owns the universe. If not, this browser keeps its own copy and everything still works.
 export function connect(onMessage) {
-  let ws = null, local = null, everOnline = false, stopped = false, tabs = null
+  let ws = null, local = null, everOnline = false, stopped = false, tabs = null, unsaved = false
 
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) } catch { return null } }
 
@@ -38,19 +38,26 @@ export function connect(onMessage) {
     setTimeout(() => { if (!everOnline) goLocal() }, 2500)
   } else goLocal()
 
+  function change(msg) {
+    // Start from the saved copy: another tab may have changed it since our last message.
+    // Not while a save is failing, though: then this tab's copy is the newer one.
+    const saved = unsaved ? null : load()
+    if (saved) local = new Universe(saved)
+    // Copies, so the game never holds live references into the universe.
+    const out = structuredClone(local.handle(msg))
+    if (!out.length && msg.t !== 'active') return
+    const failing = unsaved
+    try { localStorage.setItem(KEY, JSON.stringify(local.state)); unsaved = false } catch { unsaved = true }
+    if (failing !== unsaved) out.push({ t: 'saved', ok: !unsaved })
+    for (const m of out) { tabs?.postMessage(m); onMessage(m) }
+  }
+
   return {
     send(msg) {
       if (local) {
-        // Start from the saved copy: another tab may have changed it since our last message.
-        const saved = load()
-        if (saved) local = new Universe(saved)
-        // Copies, so the game never holds live references into the universe.
-        const out = structuredClone(local.handle(msg))
-        if (out.length) try {
-          localStorage.setItem(KEY, JSON.stringify(local.state))
-          for (const m of out) tabs?.postMessage(m)
-        } catch { /* play on without saving */ }
-        out.forEach(onMessage)
+        // Browsers offer locks on https and localhost only. Elsewhere two tabs could, rarely, clash.
+        if (globalThis.navigator?.locks) navigator.locks.request(KEY, () => { if (!stopped) change(msg) })
+        else change(msg)
       } else if (ws?.readyState === 1) ws.send(JSON.stringify(msg))
     },
     stop() { stopped = true; ws?.close(); tabs?.close() },

@@ -28,11 +28,12 @@ const canvas = $('sky')
 const state = { names: {}, worlds: {}, settings: { voice: true }, body: false }
 let galaxy, view = 'loading', active = null, system = null, surface = null, lab = null
 let here = null, chosen = null, planet = null, planets = []
-let tool = 'look', piece = 'red', draft = null, soup = new Set(), brood = null, parents = null
+let tool = 'look', piece = 'red', draft = null, soup = new Set(), brood = null, parents = null, release = null, quiz = null
 let touched = false
 
 // ---- Nova -------------------------------------------------------------------------------
-function showQuiz(quiz) {
+function showQuiz(q) {
+  quiz = q
   const ask = quiz && !$('say').textContent.includes(quiz.q) ? [el('p', { textContent: quiz.q })] : []
   $('quiz').replaceChildren(...ask, ...(quiz?.options ?? []).map((o) => button(o, '', () => link.send({ t: 'answer', choice: o }))))
 }
@@ -49,6 +50,8 @@ const link = connect((m) => {
     showNova(m.nova, m.quiz ? `Do you remember? ${m.quiz.q}` : m.nova.facts ? `Welcome back, ${m.settings.nickname}! Where shall we go?` : 'Hello! I am Nova. Tap a star and let us fly!')
     showQuiz(m.quiz)
     surface?.sync(world())
+    if (parents) parents = []
+    if (view !== 'loading' && !galaxy.flying()) refresh()
   } else if (m.t === 'nova') {
     showNova(m.nova, m.say)
     showQuiz(m.quiz)
@@ -59,15 +62,31 @@ const link = connect((m) => {
     if (here?.id === m.id || chosen?.id === m.id) refresh()
   } else if (m.t === 'world') {
     state.worlds[m.id] = m.world
-    if (planet?.id === m.id) { surface?.sync(m.world); if (view === 'surface') drawTools() }
+    if (planet?.id !== m.id) return
+    surface?.sync(m.world)
+    // A creature leaves the lab only once the universe has really taken it in.
+    if (view === 'lab' && release && draft?.genome === release.genome && m.world.creatures.some((c) => c.genome === release.genome && !release.before.has(c.id))) {
+      draft = release = null
+      setView('surface')
+    } else if (view === 'surface') drawTools()
   } else if (m.t === 'settings') {
     state.settings = m.settings
     if (!m.settings.voice) speak('')
   } else if (m.t === 'body') state.body = m.connected
-  else if (m.t === 'link' && !m.online && !m.local) $('say').textContent = 'I lost our base station. I am calling it again.'
+  else if (m.t === 'link' && !m.online && !m.local) {
+    $('say').textContent = 'I lost our base station. I am calling it again.'
+    showQuiz(quiz) // the question moves next to its answers
+  }
 })
 $('face').onclick = () => link.send({ t: 'touch' })
 addEventListener('pointerdown', () => { touched = true }, { once: true })
+// Looking around changes nothing, but it is still play time.
+let lastActive = 0
+for (const kind of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(kind, () => {
+  if (Date.now() - lastActive < 30e3) return
+  lastActive = Date.now()
+  link.send({ t: 'active' })
+}, { passive: true })
 
 // ---- Moving between galaxy, star system, planet and lab ---------------------------------
 const starName = (s) => state.names[s.id] ?? s.name
@@ -83,8 +102,11 @@ function setView(next) {
   if (next === 'galaxy') { system?.dispose(); system = null; planets = [] }
   if (next !== 'surface' && next !== 'lab') { surface?.dispose(); surface = null }
   if (next !== 'lab') { lab?.dispose(); lab = null }
+  canvas.style.touchAction = 'none' // three.js sets this back to auto when old controls are disposed
   $('labels').replaceChildren()
   labelCache.clear()
+  labelList = []
+  labelAge = 1
   resize()
   refresh()
 }
@@ -186,7 +208,7 @@ function planetCard(p) {
   fill($('card'), 
     el('h2', { textContent: planetName(p) }),
     facts([
-      ['Kind', TYPE_LABEL[p.type]], ['Size', about('size', `${fmt(p.radius)} \u00d7 Earth`)], ['Year', p.period < 700 ? `${fmt(p.period)} days` : `${fmt(p.period / 365.25)} Earth years`],
+      ['Kind', TYPE_LABEL[p.type]], ['Size', about('size', `${fmt(p.radius)} \u00d7 Earth`)], ['Year', about('period', p.period < 700 ? `${fmt(p.period)} days` : `${fmt(p.period / 365.25)} Earth years`)],
       ['Heat', about('temperature', `${fmt(Math.round(p.temp - 273))} \u00b0C`)], ['Found in', p.year ? String(p.year) : ''],
     ]),
     p.real && !p.id.startsWith('sol:') ? el('p', { className: 'small', textContent: 'The planet is real. Its colours are imagined, because no telescope can see them yet.' }) : null,
@@ -220,6 +242,7 @@ function openLab() {
   soup = new Set()
   brood = null
   parents = null
+  release = null
   setView('lab')
 }
 function setDraft(genome, family = null, mixed = false) {
@@ -236,10 +259,10 @@ function drawLab() {
     $('tools').replaceChildren(
       el('h2', { textContent: 'Choose two parents' }),
       el('div', { className: 'row' }, w.creatures.map((c) => button(c.name, '', () => {
-        parents = parents.includes(c) ? parents.filter((p) => p !== c) : [...parents, c].slice(-2)
+        parents = parents.some((p) => p.id === c.id) ? parents.filter((p) => p.id !== c.id) : [...parents, c].slice(-2)
         lab.show(c.genome)
         drawLab()
-      }, { 'aria-pressed': String(parents.includes(c)) }))),
+      }, { 'aria-pressed': String(parents.some((p) => p.id === c.id)) }))),
       button('Make a baby', 'red', () => { const [a, b] = parents; parents = null; setDraft(breed(a.genome, b.genome), null, true) }, { disabled: parents.length < 2 }),
       button('Go back', '', () => { parents = null; drawLab() }),
     )
@@ -265,7 +288,11 @@ function drawLab() {
       ...(brood ? [el('div', { className: 'brood', 'aria-label': 'How well each of the family is suited' }, brood.map((b, i) => { const n = el('i', { className: i ? '' : 'best' }); n.style.height = `${Math.max(8, (b.score - 0.3) / 0.7 * 100)}%`; return n })), el('p', { className: 'small', textContent: 'Each bar is one of the family. The best suited one lives on.' })] : []),
       el('div', { className: 'row' },
         button('Next generation', 'yellow', () => { const family = evolve(draft.genome, env); setDraft(family[0].genome, family, draft.mixed); link.send({ t: 'event', kind: 'evolve' }) }),
-        button('Set it free', 'red', () => { link.send({ t: 'life', world: planet.id, genome: draft.genome, parents: draft.mixed }); draft = null; setView('surface') })),
+        button('Set it free', 'red', () => {
+          if (release?.genome === draft.genome && Date.now() - release.at < 2000) return // a double tap
+          release = { genome: draft.genome, before: new Set(w.creatures.map((c) => c.id)), at: Date.now() }
+          link.send({ t: 'life', world: planet.id, genome: draft.genome, parents: draft.mixed })
+        })),
       el('h3', { textContent: 'Its DNA. Tap a letter to change it.' }),
       ...GENES.map((g, i) => {
         const bar = el('div', { className: 'bar', title: `${g.low} to ${g.high}` }, el('i'))

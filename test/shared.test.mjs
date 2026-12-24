@@ -38,6 +38,16 @@ test('the catalog puts real stars at their real distances', async () => {
   assert.ok(Math.abs(dist('TRAPPIST-1') - 12.4) < 0.5)
   assert.equal(named.find((x) => x.name === 'TRAPPIST-1').planets.length, 7)
   assert.ok(named.find((x) => x.name === 'Helvetios').planets) // 51 Pegasi b joined to its star
+  const planetsOf = (n) => named.find((x) => x.name === n)?.planets?.map((p) => p[0]).sort()
+  // Older catalog names for the same star are joined; the two stars of a real pair are not.
+  assert.deepEqual(planetsOf('K2-18'), ['K2-18 b', 'K2-18 c'])
+  assert.deepEqual(planetsOf('Kepler-138'), ['Kepler-138 b', 'Kepler-138 c', 'Kepler-138 d'])
+  assert.ok(planetsOf('XO-2N') && planetsOf('XO-2S'))
+  const planets = named.flatMap((x) => x.planets ?? []).map((p) => p[0])
+  assert.equal(new Set(planets).size, planets.length)
+  // The game uses the name as the star's identity, so no two may share one.
+  const names = Array.from({ length: meta.stars }, (_, i) => { const id = s[i * 6 + 5]; return named[i]?.name ?? (id > 0 ? `HIP ${id}` : `HYG ${-id}`) })
+  assert.equal(new Set(names).size, names.length)
 })
 
 test('imagined systems are the same every time and every planet is usable', () => {
@@ -48,6 +58,8 @@ test('imagined systems are the same every time and every planet is usable', () =
     for (const k of ['radius', 'mass', 'temp', 'a', 'period', 'gravity', 'angle']) assert.ok(Number.isFinite(p[k]) && (k === 'angle' || p[k] > 0), `${p.name} ${k}`)
     for (const v of Object.values(environment(p))) assert.ok(typeof v === 'boolean' || Number.isFinite(v))
   }
+  assert.ok(all.at(-1).guessed.includes('period'))
+  assert.ok(!exoPlanets([['Y b', 1, 1, 10, null, null, null]], star)[0].guessed.includes('period')) // measured
   assert.equal(environment(all[2]).dome, false)
   assert.equal(environment(all[4]).dome, true)
 })
@@ -91,7 +103,10 @@ test('Nova teaches, then asks later, then spaces out what is remembered', () => 
   assert.equal(answer(b, 'Rusty dust', t).right, true)
   assert.ok(b.facts.mars.due > due)
   assert.equal(answer(b, 'Rusty dust', t), null) // one answer per question
-  b.quiz = { id: 'mars' }
+  b.quiz = { id: 'mars', options: ['Rusty dust', 'It is on fire', 'Red plants'] }
+  assert.equal(answer(b, undefined, t), null) // not one of the choices: the question stays open
+  assert.equal(answer(b, 'made up', t), null)
+  assert.equal(b.quiz.id, 'mars')
   assert.equal(answer(b, 'It is on fire', t).right, false)
   assert.equal(b.facts.mars.box, 0)
 })
@@ -114,6 +129,7 @@ test('the universe refuses bad input', () => {
     { t: 'name', id: 's:Sirius', name: 'x' }, { t: 'event', kind: 'seed' }, { t: 'answer', choice: 'x' }, { t: 'unbuild', world: 'nope', x: 0, y: 0, z: 0 }]
   for (const m of bad) assert.deepEqual(u.handle(m), [], JSON.stringify(m))
   assert.equal(u.state.brain.xp, 0)
+  assert.deepEqual(u.state.worlds, {}) // rejected messages leave no empty worlds behind
 })
 
 test('naming, life and building are shared, limited and survive a restart', () => {
@@ -138,4 +154,32 @@ test('Nova gets sleepy once when the play limit is reached', () => {
   for (let i = 0; i < 8; i++, t += 40e3) sleepy += u.handle({ t: 'touch' }, t).filter((m) => m.mood === 'sleepy').length
   assert.equal(sleepy, 1)
   assert.match(u.handle({ t: 'settings', nickname: '<b>Al\u0000' })[0].settings.nickname, /^bAl$/)
+})
+
+test('camera-only play counts towards the limit, without earning anything', () => {
+  const u = new Universe()
+  u.handle({ t: 'settings', playMinutes: 2 })
+  let t = new Date(2026, 0, 5, 12).getTime(), sleepy = 0
+  for (let i = 0; i < 6; i++, t += 30e3) sleepy += u.handle({ t: 'active' }, t).filter((m) => m.mood === 'sleepy').length
+  assert.equal(sleepy, 1)
+  assert.equal(u.state.brain.xp, 0)
+})
+
+test('the Mars mission needs a landing', () => {
+  const b = newBrain()
+  observe(b, { kind: 'visitPlanet', name: 'Mars', tags: ['planet', 'Mars'] })
+  assert.ok(!b.done.includes('mars'))
+  observe(b, { kind: 'land', name: 'Venus', tags: ['Venus'] })
+  assert.ok(!b.done.includes('mars'))
+  observe(b, { kind: 'land', name: 'Mars', tags: ['Mars'] })
+  assert.ok(b.done.includes('mars'))
+})
+
+test('starting over keeps what the grown-up switched off', () => {
+  const u = new Universe()
+  u.handle({ t: 'settings', voice: false, motion: false, playMinutes: 30, nickname: 'Bee' })
+  u.handle({ t: 'build', world: 'w', kind: 'red', x: 0, y: 0, z: 0 })
+  const [state] = u.handle({ t: 'reset' })
+  assert.deepEqual(state.settings, { nickname: 'Explorer', voice: false, motion: false, playMinutes: 30 })
+  assert.deepEqual(state.worlds, {})
 })

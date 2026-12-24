@@ -67,7 +67,8 @@ export function exoPlanets(rows, star) {
     if (mass == null) { mass = radiusToMass(radius); guessed.push('mass') }
     if (a == null) { a = period ? (period / 365.25) ** (2 / 3) : 1; guessed.push('orbit') }
     if (temp == null) { temp = 278 * luminosity(star.absmag) ** 0.25 / Math.sqrt(a); guessed.push('temperature') }
-    return finish({ id: `exo:${name}`, name, real: true, guessed, radius, mass, period: period ?? 365.25 * a ** 1.5, a, temp, year, type: classify(radius, temp), angle: rng(name)() * 6.283 })
+    if (period == null) { period = 365.25 * a ** 1.5; guessed.push('period') }
+    return finish({ id: `exo:${name}`, name, real: true, guessed, radius, mass, period, a, temp, year, type: classify(radius, temp), angle: rng(name)() * 6.283 })
   }).sort((p, q) => p.a - q.a)
 }
 

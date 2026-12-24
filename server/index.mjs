@@ -1,6 +1,7 @@
 // The MyVerse base station. Runs on the Raspberry Pi inside the robot (or any computer):
 // serves the game and the companion app, holds the shared universe, and drives the body.
 import http from 'node:http'
+import net from 'node:net'
 import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -12,6 +13,12 @@ import { createBody } from './body.mjs'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml', '.bin': 'application/octet-stream' }
+
+// A hostile website can point its own name at this machine (DNS rebinding), so names must be
+// ones we know. A bare IP address cannot be faked that way. MYVERSE_HOST adds a custom name.
+const own = os.hostname().toLowerCase().split('.')[0]
+const NAMES = new Set(['localhost', os.hostname().toLowerCase(), ...['', '.local', '.lan', '.home', '.home.arpa', '.internal'].map((s) => own + s), process.env.MYVERSE_HOST?.toLowerCase()])
+const isOurs = (name) => net.isIP(name.replace(/^\[|\]$/g, '')) > 0 || NAMES.has(name)
 
 export async function startServer({ port = 8080, dist = path.join(root, 'dist'), file = path.join(root, 'data', 'universe.json'), serial, speech = false, log = console.log } = {}) {
   await mkdir(path.dirname(file), { recursive: true })
@@ -25,7 +32,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   }
   const universe = new Universe(saved)
 
-  let dirty = false, writing = Promise.resolve()
+  // save() resolves to whether everything so far is on disk.
+  let dirty = false, writing = Promise.resolve(true), healthy = true
   const save = () => {
     if (!dirty) return writing
     dirty = false
@@ -33,7 +41,9 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     writing = writing.then(async () => {
       await writeFile(`${file}.tmp`, json)
       await rename(`${file}.tmp`, file) // atomic, so pulling the plug cannot leave half a file
-    }).catch((e) => { dirty = true; log(`Could not save: ${e.message}`) })
+      return true
+    }).catch((e) => { dirty = true; log(`Could not save: ${e.message}`); return false })
+      .then((ok) => { if (ok !== healthy) { healthy = ok; broadcast({ t: 'saved', ok }) } return ok })
     return writing
   }
   const saver = setInterval(save, 3000)
@@ -60,7 +70,10 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     // Only pages served by this machine may connect, so other websites open in a
     // browser on the same network cannot reach the robot.
     let sameSite = false
-    try { sameSite = new URL(req.headers.origin).host === req.headers.host } catch { /* no or bad origin */ }
+    try {
+      const { host, hostname } = new URL(req.headers.origin)
+      sameSite = host === req.headers.host && isOurs(hostname)
+    } catch { /* no or bad origin */ }
     if (!sameSite || req.url !== '/ws' || wss.clients.size >= 32) return socket.destroy()
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))
   })
@@ -76,9 +89,12 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   }
   function apply(msg) {
     const out = universe.handle(msg)
-    if (out.length) dirty = true
+    if (out.length || msg.t === 'active') dirty = true
     for (const m of out) {
-      broadcast(m)
+      // The body obeys at once, but a setting is only shown as changed after it is on disk,
+      // so "motion off" on the phone is still off after a power cut.
+      if (m.t === 'settings') save().then(() => broadcast(m))
+      else broadcast(m)
       if (m.t === 'nova') body.react(m, universe.state.settings)
       if (m.t === 'settings' || m.t === 'state') body.settings(universe.state.settings)
     }
@@ -98,6 +114,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     })
     ws.send(JSON.stringify(universe.snapshot()))
     ws.send(JSON.stringify({ t: 'body', connected: body.connected() }))
+    if (!healthy) ws.send(JSON.stringify({ t: 'saved', ok: false }))
   })
   const heartbeat = setInterval(() => {
     for (const c of wss.clients) {
@@ -115,7 +132,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       for (const c of wss.clients) c.terminate()
       body.close()
       await new Promise((ok) => server.close(ok))
-      await save()
+      if (!(await save()) && !(await save())) throw new Error('The universe could not be saved.')
     },
   }
 }
@@ -125,5 +142,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log('MyVerse is running. Open one of these on the same Wi-Fi:')
   const hosts = Object.values(os.networkInterfaces()).flat().filter((i) => i.family === 'IPv4').map((i) => (i.internal ? 'localhost' : i.address))
   for (const h of hosts) console.log(`  Game       http://${h}:${app.port}/\n  Companion  http://${h}:${app.port}/companion`)
-  for (const s of ['SIGINT', 'SIGTERM']) process.once(s, async () => { await app.close(); process.exit(0) })
+  for (const s of ['SIGINT', 'SIGTERM']) process.once(s, async () => {
+    try { await app.close(); process.exit(0) } catch (e) { console.error(e.message); process.exit(1) }
+  })
 }

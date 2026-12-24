@@ -52,7 +52,7 @@ function free(o) {
   o.traverse((m) => {
     if (m.geometry && !isSharedGeometry(m.geometry)) m.geometry.dispose()
     for (const x of [m.material].flat()) x?.dispose()
-    if (m.isInstancedMesh) m.dispose()
+    if (m.isInstancedMesh || m.isLight) m.dispose() // a light frees its shadow map
   })
   o.removeFromParent()
 }
@@ -155,14 +155,15 @@ export function createSurface(canvas, planet, sunColour) {
         scene.add(group)
         blocks.set(key(b), { group, kind: b.kind })
       }
+      // Compares DNA too: after "Start over" the numbers begin again at 1.
+      const alive = new Map(world.creatures.map((c) => [c.id, c.genome]))
+      for (const [id, a] of animals) if (alive.get(id) !== a.c.genome) { free(a.mesh); animals.delete(id) }
       for (const c of world.creatures) if (!animals.has(c.id)) {
         const mesh = creatureMesh(c.genome), a = Math.random() * 6.28
         mesh.position.set(Math.cos(a) * 5, 0, Math.sin(a) * 5)
         scene.add(mesh)
         animals.set(c.id, { mesh, c, goal: null, wait: Math.random() * 3 })
       }
-      const alive = new Set(world.creatures.map((c) => c.id))
-      for (const [id, a] of animals) if (!alive.has(id)) { free(a.mesh); animals.delete(id) }
     },
     // Where a new piece would go for a tap: on the ground, or against the face that was tapped.
     target(x, y, w, h, removing) {
@@ -199,7 +200,7 @@ export function createSurface(canvas, planet, sunColour) {
       if (camera.position.y < 0.6) camera.position.y = 0.6
     },
     labels: () => [...animals.values()].map((a) => ({ name: a.c.name, id: a.c.id, pos: a.mesh.position, lift: a.mesh.userData.height })),
-    dispose() { controls.dispose(); while (scene.children.length) free(scene.children[0]); sun.shadow.map?.dispose() },
+    dispose() { controls.dispose(); while (scene.children.length) free(scene.children[0]) },
   }
 }
 

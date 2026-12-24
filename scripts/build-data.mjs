@@ -49,6 +49,14 @@ function colourIndex(t) {
   return lo
 }
 
+// The catalog lists some planets under an older name for their star, which would split one
+// system in two, and three planets twice. Matching by position instead would wrongly join
+// real pairs of stars such as XO-2N and XO-2S.
+const RENAMED = {
+  'EPIC 201912552 b': 'K2-18 b', 'KOI-314 b': 'Kepler-138 c', 'KOI-314 c': 'Kepler-138 d', 'PH3 c': 'Kepler-289 d', 'KOI-1474 b': 'Kepler-419 b',
+  'KMT-2021-BLG-1303L b': 'KMT-2021-BLG-1303 b', 'KMT-2021-BLG-1554L b': 'KMT-2021-BLG-1554 b', 'MOA-2020-BLG-135L b': 'MOA-2020-BLG-135 b',
+}
+
 const [hyg, oec] = (await Promise.all([load('hyg.csv'), load('oec.csv')])).map(parse)
 
 // HYG marks stars with no usable distance as 100000 pc. They cannot be placed, so they are left out.
@@ -79,11 +87,15 @@ function nearest(dir, dist) {
 }
 
 const hosts = new Map()
+const seen = new Set()
 let skipped = 0
 for (const p of oec) {
   if (!p.list?.includes('Confirmed planets') || p.list.includes('Solar System')) continue
   const dist = num(p.system_distance)
   if (!dist || !p.system_rightascension) { skipped++; continue }
+  p.name = RENAMED[p.name] ?? p.name
+  if (seen.has(p.name)) continue
+  seen.add(p.name)
   const host = p.name.replace(/\s+(b|c|d|e|f|g|h|i|j)$/, '')
   if (host === p.name) continue // free-floating, no star to visit
   if (!hosts.has(host)) {
@@ -105,6 +117,12 @@ for (const p of oec) {
 }
 
 stars.sort((a, b) => (b.label === 'Sol') - (a.label === 'Sol') || !!b.named - !!a.named || a.dist - b.dist)
+// The game uses the name as the star's identity, so each must be different.
+const labels = new Set()
+for (const s of stars) {
+  if (labels.has(s.label)) s.label += s.hip > 0 ? ` (HIP ${s.hip})` : ` (HYG ${-s.hip})`
+  labels.add(s.label)
+}
 const cols = 6
 const bin = new Float32Array(stars.length * cols)
 stars.forEach((s, i) => bin.set([...(s.dist ? toGalactic(...s.eq) : [0, 0, 0]), s.mag, s.ci, s.hip], i * cols))

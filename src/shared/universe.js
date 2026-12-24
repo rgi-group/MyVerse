@@ -69,8 +69,8 @@ export class Universe {
         break
       }
       case 'life': {
-        const w = this.edit(msg.world)
-        if (!w || !isGenome(msg.genome)) return []
+        const w = isGenome(msg.genome) && this.edit(msg.world)
+        if (!w) return []
         const parents = msg.parents === true
         if (w.creatures.length >= LIMITS.creatures) return [this.nova({ say: 'This world is full of life! Let us find another one.', mood: 'happy' })]
         const id = this.state.nextId++
@@ -81,10 +81,10 @@ export class Universe {
         break
       }
       case 'build': {
-        const w = this.edit(msg.world)
         const { x, y, z, kind } = msg
-        if (!w || !BLOCKS.includes(kind) || !inSpan(x) || !inSpan(z) || !Number.isInteger(y) || y < 0 || y > LIMITS.height) return []
-        if (w.blocks.length >= LIMITS.blocks || w.blocks.some((b) => b.x === x && b.y === y && b.z === z)) return []
+        if (!BLOCKS.includes(kind) || !inSpan(x) || !inSpan(z) || !Number.isInteger(y) || y < 0 || y > LIMITS.height) return []
+        const w = this.edit(msg.world)
+        if (!w || w.blocks.length >= LIMITS.blocks || w.blocks.some((b) => b.x === x && b.y === y && b.z === z)) return []
         w.blocks.push({ x, y, z, kind })
         out.push({ t: 'world', id: msg.world, world: w })
         feel({ kind: 'build', tags: [kind] })
@@ -104,8 +104,12 @@ export class Universe {
         if (typeof msg.motion === 'boolean') settings.motion = msg.motion
         if (Number.isFinite(msg.playMinutes)) settings.playMinutes = Math.min(240, Math.max(0, Math.round(msg.playMinutes)))
         return [{ t: 'settings', settings }]
+      case 'active': // still playing, for example just looking around
+        break
       case 'reset':
+        // Erases the adventure. What the grown-up switched off stays off.
         this.state = newState()
+        Object.assign(this.state.settings, { voice: settings.voice, motion: settings.motion, playMinutes: settings.playMinutes })
         return [this.snapshot()]
       default:
         return []
