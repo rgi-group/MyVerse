@@ -5,13 +5,17 @@ const KEY = 'myverse-v1'
 // One connection for the game and the companion app. If a base station (the Pi) answers,
 // it owns the universe. If not, this browser keeps its own copy and everything still works.
 export function connect(onMessage) {
-  let ws = null, local = null, everOnline = false, stopped = false, tabs = null, unsaved = false
+  let ws = null, local = null, everOnline = false, stopped = false, tabs = null
+  let seen = null // the saved text our copy is based on
+  let unsaved = [] // what happened here since saving began to fail: [message, time]
 
-  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) } catch { return null } }
+  const read = () => { try { return localStorage.getItem(KEY) } catch { return null } }
+  const parse = (text) => { try { return JSON.parse(text) } catch { return null } }
 
   function goLocal() {
     if (local || everOnline) return
-    local = new Universe(load())
+    seen = read()
+    local = new Universe(parse(seen))
     // Other tabs (say, the companion) hear every change made here, and the reverse.
     try { tabs = new BroadcastChannel(KEY); tabs.onmessage = (e) => onMessage(e.data) } catch { /* one tab only */ }
     onMessage({ t: 'link', online: false, local: true })
@@ -39,16 +43,25 @@ export function connect(onMessage) {
   } else goLocal()
 
   function change(msg) {
-    // Start from the saved copy: another tab may have changed it since our last message.
-    // Not while a save is failing, though: then this tab's copy is the newer one.
-    const saved = unsaved ? null : load()
-    if (saved) local = new Universe(saved)
+    const now = Date.now(), text = read(), news = []
+    // Another tab has saved since: start from its copy, and redo what we could not save.
+    if (text && text !== seen) {
+      seen = text
+      local = new Universe(parse(text))
+      for (const [m, at] of unsaved) local.handle(m, at)
+      if (unsaved.length) news.push(local.snapshot())
+    }
     // Copies, so the game never holds live references into the universe.
-    const out = structuredClone(local.handle(msg))
+    const out = structuredClone([...news, ...local.handle(msg, now)])
     if (!out.length && msg.t !== 'active') return
-    const failing = unsaved
-    try { localStorage.setItem(KEY, JSON.stringify(local.state)); unsaved = false } catch { unsaved = true }
-    if (failing !== unsaved) out.push({ t: 'saved', ok: !unsaved })
+    const failing = unsaved.length > 0
+    try {
+      const next = JSON.stringify(local.state)
+      localStorage.setItem(KEY, next)
+      seen = next
+      unsaved = []
+    } catch { unsaved.push([msg, now]) }
+    if (failing !== unsaved.length > 0) out.push({ t: 'saved', ok: failing })
     for (const m of out) { tabs?.postMessage(m); onMessage(m) }
   }
 

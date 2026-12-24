@@ -69,3 +69,20 @@ test('an unanswered quiz stays on screen while other things happen', () => {
   assert.equal(nova({ t: 'touch' }).quiz.id, 'mars')
   assert.equal(nova({ t: 'answer', choice: 'Rusty dust' }).quiz, null)
 })
+
+test('recovering from a failed save keeps what another tab saved meanwhile', (t) => {
+  const { disk, saved } = browser()
+  const mine = []
+  const game = connect((m) => mine.push(m)), companion = connect(() => {})
+  t.after(() => { game.stop(); companion.stop() })
+  game.send(block(0))
+  disk.full = true
+  game.send(block(1))
+  disk.full = false
+  companion.send({ t: 'settings', motion: false })
+  companion.send(block(2))
+  game.send(block(3))
+  assert.deepEqual(saved().worlds['sol:Mars'].blocks.map((b) => b.x).sort(), [0, 1, 2, 3])
+  assert.equal(saved().settings.motion, false)
+  assert.equal(mine.findLast((m) => m.t === 'state').settings.motion, false) // and this tab shows it
+})
