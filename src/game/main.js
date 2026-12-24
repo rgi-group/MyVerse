@@ -290,7 +290,7 @@ function drawLab() {
         button('Next generation', 'yellow', () => { const family = evolve(draft.genome, env); setDraft(family[0].genome, family, draft.mixed); link.send({ t: 'event', kind: 'evolve' }) }),
         button('Set it free', 'red', () => {
           if (release?.genome === draft.genome && Date.now() - release.at < 2000) return // a double tap
-          release = { genome: draft.genome, before: new Set(w.creatures.map((c) => c.id)), at: Date.now() }
+          release = { genome: draft.genome, before: new Set(world().creatures.map((c) => c.id)), at: Date.now() }
           link.send({ t: 'life', world: planet.id, genome: draft.genome, parents: draft.mixed })
         })),
       el('h3', { textContent: 'Its DNA. Tap a letter to change it.' }),
