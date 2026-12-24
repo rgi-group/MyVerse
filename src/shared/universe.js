@@ -1,0 +1,143 @@
+import { newBrain, novaView, observe, answer } from './brain.js'
+import { isGenome } from './genome.js'
+import { nameChoices, makeName } from './names.js'
+
+// All shared state and every rule about changing it. The Raspberry Pi runs one of these
+// for the whole house; with no Pi, the browser runs its own copy.
+export const LIMITS = { creatures: 12, blocks: 500, worlds: 500, names: 5000, span: 14, height: 12 }
+export const BLOCKS = ['red', 'yellow', 'teal', 'white', 'ink', 'glass', 'dome', 'telescope', 'rocket', 'tree', 'lamp']
+const TAGS = new Set(['sun', 'star', 'planet', 'redStar', 'blueStar', 'giantStar', 'exoplanet', 'imagined', 'galaxyCentre', 'farGalaxy',
+  'Mercury', 'Venus', 'Earth', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune'])
+const CLIENT_EVENTS = new Set(['visitStar', 'visitPlanet', 'land', 'gene', 'evolve'])
+
+const isId = (v) => typeof v === 'string' && v.length > 0 && v.length <= 80 && !v.includes('__')
+const inSpan = (v) => Number.isInteger(v) && Math.abs(v) <= LIMITS.span
+const cleanText = (v, n) => String(v ?? '').replace(/[^\p{L}\p{N} .,'+()\-]/gu, '').trim().slice(0, n)
+const dayOf = (now) => { const d = new Date(now); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}` }
+
+export const newState = () => ({
+  version: 1, brain: newBrain(), names: {}, worlds: {}, nextId: 1,
+  settings: { nickname: 'Explorer', voice: true, motion: true, playMinutes: 0 },
+  play: { day: '', ms: 0, last: 0, told: false },
+})
+
+export class Universe {
+  constructor(state) {
+    const fresh = newState()
+    this.state = state?.version === 1 ? { ...fresh, ...state, settings: { ...fresh.settings, ...state.settings } } : fresh
+  }
+
+  snapshot() {
+    const { names, worlds, settings, brain } = this.state
+    return { t: 'state', names, worlds, settings, nova: novaView(brain), quiz: brain.quiz }
+  }
+
+  world(id) {
+    return this.state.worlds[id] ?? { creatures: [], blocks: [] }
+  }
+
+  // Returns the messages to broadcast. Anything malformed is ignored and returns [].
+  handle(msg, now = Date.now()) {
+    if (!msg || typeof msg !== 'object') return []
+    const { brain, settings } = this.state
+    const out = []
+    const feel = (event) => {
+      const reply = observe(brain, event, now)
+      if (reply) out.push(this.nova(reply))
+    }
+    switch (msg.t) {
+      case 'event':
+        if (!CLIENT_EVENTS.has(msg.kind)) return []
+        feel({ kind: msg.kind, name: cleanText(msg.name, 40), tags: (Array.isArray(msg.tags) ? msg.tags : []).filter((t) => TAGS.has(t)) })
+        break
+      case 'touch':
+        feel({ kind: 'touch' })
+        break
+      case 'answer': {
+        const reply = answer(brain, msg.choice, now)
+        if (reply) out.push(this.nova(reply))
+        break
+      }
+      case 'name': {
+        const { names } = this.state
+        // Only the imagined stars (u:) can be named, once, from the offered choices.
+        if (!isId(msg.id) || !msg.id.startsWith('u:') || names[msg.id] || Object.keys(names).length >= LIMITS.names) return []
+        if (!nameChoices(msg.id).includes(msg.name)) return []
+        names[msg.id] = msg.name
+        out.push({ t: 'named', id: msg.id, name: msg.name })
+        feel({ kind: 'nameStar', name: msg.name })
+        break
+      }
+      case 'life': {
+        const w = this.edit(msg.world)
+        if (!w || !isGenome(msg.genome)) return []
+        const parents = msg.parents === true
+        if (w.creatures.length >= LIMITS.creatures) return [this.nova({ say: 'This world is full of life! Let us find another one.', mood: 'happy' })]
+        const id = this.state.nextId++
+        const creature = { id, genome: msg.genome, name: makeName(`creature:${id}:${msg.genome}`) }
+        w.creatures.push(creature)
+        out.push({ t: 'world', id: msg.world, world: w })
+        feel({ kind: parents ? 'breed' : 'seed', name: creature.name })
+        break
+      }
+      case 'build': {
+        const w = this.edit(msg.world)
+        const { x, y, z, kind } = msg
+        if (!w || !BLOCKS.includes(kind) || !inSpan(x) || !inSpan(z) || !Number.isInteger(y) || y < 0 || y > LIMITS.height) return []
+        if (w.blocks.length >= LIMITS.blocks || w.blocks.some((b) => b.x === x && b.y === y && b.z === z)) return []
+        w.blocks.push({ x, y, z, kind })
+        out.push({ t: 'world', id: msg.world, world: w })
+        feel({ kind: 'build', tags: [kind] })
+        break
+      }
+      case 'unbuild': {
+        const w = this.state.worlds[msg.world]
+        const i = w ? w.blocks.findIndex((b) => b.x === msg.x && b.y === msg.y && b.z === msg.z) : -1
+        if (i < 0) return []
+        w.blocks.splice(i, 1)
+        out.push({ t: 'world', id: msg.world, world: w })
+        break
+      }
+      case 'settings':
+        if ('nickname' in msg) settings.nickname = cleanText(msg.nickname, 16) || 'Explorer'
+        if (typeof msg.voice === 'boolean') settings.voice = msg.voice
+        if (typeof msg.motion === 'boolean') settings.motion = msg.motion
+        if (Number.isFinite(msg.playMinutes)) settings.playMinutes = Math.min(240, Math.max(0, Math.round(msg.playMinutes)))
+        return [{ t: 'settings', settings }]
+      case 'reset':
+        this.state = newState()
+        return [this.snapshot()]
+      default:
+        return []
+    }
+    out.push(...this.tick(now))
+    return out
+  }
+
+  edit(id) {
+    if (!isId(id)) return null
+    const { worlds } = this.state
+    if (!worlds[id]) {
+      if (Object.keys(worlds).length >= LIMITS.worlds) return null
+      worlds[id] = { creatures: [], blocks: [] }
+    }
+    return worlds[id]
+  }
+
+  // Counts active play and has Nova get sleepy once when the grown-up's limit is reached.
+  tick(now) {
+    const { play, settings, brain } = this.state
+    if (play.day !== dayOf(now)) Object.assign(play, { day: dayOf(now), ms: 0, last: now, told: false })
+    play.ms += Math.min(Math.max(0, now - play.last), 60e3)
+    play.last = now
+    if (!settings.playMinutes || play.told || play.ms < settings.playMinutes * 60e3) return []
+    play.told = true
+    brain.mood = 'sleepy'
+    return [this.nova({ say: 'I am getting sleepy. Shall we save our adventure and rest?', mood: 'sleepy' })]
+  }
+
+  nova({ say, mood, quiz = null, right }) {
+    this.state.brain.mood = mood
+    return { t: 'nova', say, mood, quiz, right, nova: novaView(this.state.brain) }
+  }
+}

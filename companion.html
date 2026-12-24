@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nova companion</title>
+<meta name="claude:search" content="Companion screen for the MyVerse space game. Shows Nova the orange robot's face, what it has learned about the player, the current mission and quiz questions, and has a settings area for grown-ups.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffc933">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body class="app">
+<main>
+  <div class="top"><b id="stage">Nova</b><a href="./index.html">Open the game</a></div>
+  <button id="face" aria-label="Nova. Tap to say hello."></button>
+  <p id="say" aria-live="polite">Hello! Tap me.</p>
+  <div id="quiz" class="row"></div>
+  <section>
+    <h2 id="level">Level 1</h2>
+    <div class="bar"><i id="progress" style="width:0"></i></div>
+    <p id="mission"></p>
+  </section>
+  <section><h2>What we like to do</h2><div id="likes"></div></section>
+  <section><h2>What we have learned</h2><p id="learned"></p></section>
+  <section id="gate">
+    <h2>For grown-ups</h2>
+    <p>To open the settings, what is <b id="sum"></b>?</p>
+    <form id="unlock" class="row"><input id="gate-answer" type="number" inputmode="numeric" aria-label="Your answer" style="flex:1 1 120px"><button class="teal">Open</button></form>
+  </section>
+  <section id="settings" hidden>
+    <h2>For grown-ups</h2>
+    <label>Player nickname (please avoid a full name)<input id="nickname" type="text" maxlength="16"></label>
+    <label class="on"><input id="voice" type="checkbox">Nova speaks out loud</label>
+    <label class="on"><input id="motion" type="checkbox">Robot may move its head and arms</label>
+    <label>Nova gets sleepy after<select id="playMinutes"><option value="0">No limit</option><option value="20">20 minutes a day</option><option value="30">30 minutes a day</option><option value="45">45 minutes a day</option><option value="60">1 hour a day</option></select></label>
+    <p class="small" id="where"></p>
+    <button id="reset">Start over</button>
+  </section>
+</main>
+<script type="module" src="/src/companion/main.js"></script>
+</body>
+</html>

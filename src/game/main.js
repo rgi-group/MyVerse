@@ -1,0 +1,425 @@
+import * as THREE from 'three'
+import { createGalaxy, LANDMARKS, LY } from './galaxy.js'
+import { createSystem } from './system.js'
+import { createSurface, createLab } from './surface.js'
+import { starTemp, starKind, tempColour } from './colour.js'
+import { solarPlanets, exoPlanets, imaginedPlanets, TYPE_LABEL } from '../shared/worlds.js'
+import { GENES, INGREDIENTS, traits, fitness, evolve, breed, cycleBase, seedGenome, randomGenome } from '../shared/genome.js'
+import { nameChoices } from '../shared/names.js'
+import { connect } from '../shared/link.js'
+import { drawFace, speak } from '../shared/face.js'
+
+const $ = (id) => document.getElementById(id)
+// Tiny element builder. Text always goes in as text, never as markup.
+function el(tag, props = {}, ...kids) {
+  const n = Object.assign(document.createElement(tag), props)
+  for (const [k, v] of Object.entries(props)) if (k.startsWith('aria-')) n.setAttribute(k, v)
+  n.append(...kids.flat().filter((k) => k != null && k !== false))
+  return n
+}
+// Like replaceChildren, but skips the null and false of optional parts.
+const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k != null && k !== false))
+const button = (text, className, onclick, extra = {}) => el('button', { textContent: text, className, onclick, type: 'button', ...extra })
+const badge = (real) => el('span', { className: real ? 'tag' : 'tag made-up', textContent: real ? 'Real' : 'Imagined' })
+const facts = (rows) => el('dl', {}, rows.filter((r) => r[1]).flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]))
+const fmt = (v) => (v >= 1000 ? Math.round(v).toLocaleString('en') : Number(v.toPrecision(3)).toLocaleString('en'))
+
+const canvas = $('sky')
+const state = { names: {}, worlds: {}, settings: { voice: true }, body: false }
+let galaxy, view = 'loading', active = null, system = null, surface = null, lab = null
+let here = null, chosen = null, planet = null, planets = []
+let tool = 'look', piece = 'red', draft = null, soup = new Set(), brood = null, parents = null
+let touched = false
+
+// ---- Nova -------------------------------------------------------------------------------
+function showQuiz(quiz) {
+  $('quiz').replaceChildren(...(quiz?.options ?? []).map((o) => button(o, '', () => link.send({ t: 'answer', choice: o }))))
+}
+function showNova(n, say) {
+  drawFace($('face'), n.mood)
+  if (say) $('say').textContent = say
+  $('mission').replaceChildren(...(n.mission
+    ? [el('b', { textContent: 'Mission ' }), n.mission.text + (n.mission.need > 1 ? ` (${n.mission.have} of ${n.mission.need})` : '')]
+    : ['Every mission is done. The universe is yours!']))
+}
+const link = connect((m) => {
+  if (m.t === 'state') {
+    Object.assign(state, { names: m.names, worlds: m.worlds, settings: m.settings })
+    showNova(m.nova, m.quiz ? `Do you remember? ${m.quiz.q}` : m.nova.facts ? `Welcome back, ${m.settings.nickname}! Where shall we go?` : 'Hello! I am Nova. Tap a star and let us fly!')
+    showQuiz(m.quiz)
+    surface?.sync(world())
+  } else if (m.t === 'nova') {
+    showNova(m.nova, m.say)
+    showQuiz(m.quiz)
+    // When the robot is connected it does the talking.
+    if (m.say && touched && state.settings.voice && !state.body) speak(m.say)
+  } else if (m.t === 'named') {
+    state.names[m.id] = m.name
+    if (here?.id === m.id || chosen?.id === m.id) refresh()
+  } else if (m.t === 'world') {
+    state.worlds[m.id] = m.world
+    if (planet?.id === m.id) { surface?.sync(m.world); if (view === 'surface') drawTools() }
+  } else if (m.t === 'settings') {
+    state.settings = m.settings
+    if (!m.settings.voice) speak('')
+  } else if (m.t === 'body') state.body = m.connected
+  else if (m.t === 'link' && !m.online && !m.local) $('say').textContent = 'I lost our base station. I am calling it again.'
+})
+$('face').onclick = () => link.send({ t: 'touch' })
+addEventListener('pointerdown', () => { touched = true }, { once: true })
+
+// ---- Moving between galaxy, star system, planet and lab ---------------------------------
+const starName = (s) => state.names[s.id] ?? s.name
+const world = () => state.worlds[planet?.id] ?? { creatures: [], blocks: [] }
+
+function setView(next) {
+  view = next
+  document.body.dataset.view = next
+  galaxy.controls.enabled = next === 'galaxy'
+  if (system) system.controls.enabled = next === 'system'
+  if (surface) surface.controls.enabled = next === 'surface'
+  active = { galaxy, system, surface, lab }[next]
+  if (next === 'galaxy') { system?.dispose(); system = null; planets = [] }
+  if (next !== 'surface' && next !== 'lab') { surface?.dispose(); surface = null }
+  if (next !== 'lab') { lab?.dispose(); lab = null }
+  $('labels').replaceChildren()
+  labelCache.clear()
+  resize()
+  refresh()
+}
+function refresh() {
+  const back = { system: 'Galaxy', surface: 'Orbit', lab: 'Outside' }[view]
+  $('back').hidden = !back
+  $('back').textContent = back ?? ''
+  $('goto').hidden = view !== 'galaxy'
+  $('card').hidden = true
+  $('tools').hidden = true
+  const title = (name, real, text) => { $('title').textContent = name; $('sub').replaceChildren(real == null ? '' : badge(real), ` ${text}`) }
+  if (view === 'galaxy') {
+    title(here.landmark ? here.name : `Near ${starName(here)}`, here.landmark ? null : here.real, distanceText(here))
+    if (chosen) starCard(chosen)
+  } else if (view === 'system') {
+    title(starName(here), here.real, planetsNote())
+    planetCard(chosen)
+  } else if (view === 'surface') {
+    title(planetName(planet), planet.real, planet.real ? 'planet, with an imagined landscape' : 'world')
+    if (planet.id === 'sol:Earth') $('sub').replaceChildren(badge(true), ' Home sweet home')
+    drawTools()
+  } else if (view === 'lab') {
+    title('Life Lab', null, `Making life for ${planetName(planet)}`)
+    drawLab()
+  }
+}
+const distanceText = (s) => {
+  const d = s.pos.length() * LY
+  return d < 0.01 ? 'Our own star' : `${fmt(d)} light-years from home`
+}
+const planetsNote = () => (here.id === 's:Sol' ? 'star. Planets are placed for today, not to scale.'
+  : planets[0]?.real ? `star with ${planets.length} known planet${planets.length > 1 ? 's' : ''}` : here.real ? 'star. No planets are known here yet, so these are imagined.' : 'star and planets, in space nobody has mapped')
+const planetName = (p) => (p.real ? p.name : `${starName(here)} ${p.name.split(' ').at(-1)}`)
+
+function starTags(s) {
+  const t = starTemp(s.ci), tags = ['star']
+  if (s.id === 's:Sol') tags.push('sun')
+  else if (s.absmag < -2) tags.push('giantStar')
+  if (t > 10000) tags.push('blueStar')
+  if (t < 3900) tags.push('redStar')
+  return tags
+}
+function fly(s) {
+  chosen = null
+  here = s
+  $('card').hidden = true
+  $('title').textContent = `Flying to ${starName(s)}`
+  $('sub').textContent = distanceText(s)
+  galaxy.flyTo(s.pos, s.view ?? 4, () => {
+    chosen = s
+    link.send({ t: 'event', kind: 'visitStar', name: starName(s), tags: s.tags ?? starTags(s) })
+    refresh()
+  }, s.landmark ? null : tempColour(starTemp(s.ci)))
+}
+function enterSystem() {
+  planets = here.id === 's:Sol' ? solarPlanets() : here.planets ? exoPlanets(here.planets, here) : imaginedPlanets(here)
+  system = createSystem(canvas, here, planets)
+  chosen = null
+  setView('system')
+}
+function choosePlanet(p) {
+  chosen = p
+  system.focus(p.id)
+  const tags = ['planet']
+  if (p.id.startsWith('sol:')) tags.push(p.name)
+  else tags.push(p.real ? 'exoplanet' : 'imagined')
+  link.send({ t: 'event', kind: 'visitPlanet', name: planetName(p), tags })
+  refresh()
+}
+function land() {
+  planet = chosen
+  tool = 'look'
+  surface = createSurface(canvas, planet, tempColour(starTemp(here.ci)))
+  surface.sync(world())
+  setView('surface')
+  link.send({ t: 'event', kind: 'land', name: planetName(planet), tags: planet.id.startsWith('sol:') ? [planet.name] : [] })
+}
+$('back').onclick = () => {
+  if (view === 'lab') { draft = null; setView('surface') } else if (view === 'surface') { chosen = planet; setView('system') } else { chosen = here; setView('galaxy') }
+}
+
+// ---- Cards ------------------------------------------------------------------------------
+function starCard(s) {
+  const at = s.id === here.id, temp = starTemp(s.ci)
+  const nameable = s.id.startsWith('u:') && at && !state.names[s.id]
+  $('card').hidden = false
+  fill($('card'), 
+    el('h2', { textContent: starName(s) }),
+    s.landmark ? el('p', { textContent: s.what }) : facts([['Kind', starKind(temp)], ['Heat', `${fmt(Math.round((temp - 273) / 100) * 100)} \u00b0C`], ['Known planets', s.id === 's:Sol' ? '8' : s.planets ? String(s.planets.length) : '']]),
+    nameable ? el('div', {}, el('p', { textContent: 'You found it first! Choose its name:' }), el('div', { className: 'row' }, nameChoices(s.id).map((n) => button(n, 'yellow', () => link.send({ t: 'name', id: s.id, name: n }))))) : null,
+    at ? (s.landmark ? null : button('Visit its planets', 'red', enterSystem)) : button('Fly there', 'red', () => fly(s)),
+  )
+}
+function planetCard(p) {
+  $('card').hidden = false
+  const list = el('div', { className: 'row' }, planets.map((q) => button(q.real ? q.name.replace(`${here.name} `, '') : planetName(q).split(' ').at(-1), '', () => choosePlanet(q), { 'aria-pressed': String(q === p) })))
+  if (!p) return fill($('card'), el('h2', { textContent: 'Choose a planet' }), list)
+  const about = (k, text) => (p.guessed?.includes(k) ? `about ${text}, a guess` : text)
+  fill($('card'), 
+    el('h2', { textContent: planetName(p) }),
+    facts([
+      ['Kind', TYPE_LABEL[p.type]], ['Size', about('size', `${fmt(p.radius)} \u00d7 Earth`)], ['Year', p.period < 700 ? `${fmt(p.period)} days` : `${fmt(p.period / 365.25)} Earth years`],
+      ['Heat', about('temperature', `${fmt(Math.round(p.temp - 273))} \u00b0C`)], ['Found in', p.year ? String(p.year) : ''],
+    ]),
+    p.real && !p.id.startsWith('sol:') ? el('p', { className: 'small', textContent: 'The planet is real. Its colours are imagined, because no telescope can see them yet.' }) : null,
+    button('Land here', 'red', land), list,
+  )
+}
+
+const PIECES = [['red', '#ff5a36'], ['yellow', '#ffc933'], ['teal', '#16a394'], ['white', '#f7f4f0'], ['ink', '#3b3047'], ['glass', '#bfeef2'], ['dome', ''], ['telescope', ''], ['rocket', ''], ['tree', ''], ['lamp', '']]
+function drawTools() {
+  const w = world(), set = (t) => () => { tool = t; surface.hover(null); drawTools() }
+  $('tools').hidden = false
+  $('tools').replaceChildren(
+    el('div', { className: 'row' }, button('Look', '', set('look'), { 'aria-pressed': String(tool === 'look') }), button('Build', '', set('build'), { 'aria-pressed': String(tool !== 'look') }), button('Life Lab', 'teal', openLab)),
+    tool === 'look'
+      ? el('p', { textContent: `${w.creatures.length} creature${w.creatures.length === 1 ? '' : 's'} and ${w.blocks.length} building piece${w.blocks.length === 1 ? '' : 's'} here.${surface.env.dome ? ' This world is too harsh for life outside, so creatures live in invisible domes.' : ''}` })
+      : el('div', { className: 'pieces' },
+        PIECES.map(([k, c]) => {
+          const b = button('', '', () => { tool = 'build'; piece = k; drawTools() }, { 'aria-pressed': String(tool === 'build' && piece === k) })
+          if (c) { const i = el('i'); i.style.background = c; b.append(i) }
+          b.append({ ink: 'Dark' }[k] ?? k[0].toUpperCase() + k.slice(1))
+          return b
+        }), button('Remove', '', set('remove'), { 'aria-pressed': String(tool === 'remove') })),
+    ...(tool === 'look' ? [] : [el('p', { className: 'small', textContent: tool === 'remove' ? 'Tap a piece to take it away.' : 'Tap the ground, or tap a block to stack on it.' })]),
+  )
+}
+
+// ---- Life Lab ---------------------------------------------------------------------------
+function openLab() {
+  lab = createLab(canvas)
+  draft = null
+  soup = new Set()
+  brood = null
+  parents = null
+  setView('lab')
+}
+function setDraft(genome, family = null, mixed = false) {
+  draft = { genome, mixed }
+  brood = family
+  lab.show(genome)
+  drawLab()
+}
+function drawLab() {
+  $('tools').hidden = false
+  const scroll = $('tools').scrollTop
+  const w = world(), env = surface.env
+  if (parents) {
+    $('tools').replaceChildren(
+      el('h2', { textContent: 'Choose two parents' }),
+      el('div', { className: 'row' }, w.creatures.map((c) => button(c.name, '', () => {
+        parents = parents.includes(c) ? parents.filter((p) => p !== c) : [...parents, c].slice(-2)
+        lab.show(c.genome)
+        drawLab()
+      }, { 'aria-pressed': String(parents.includes(c)) }))),
+      button('Make a baby', 'red', () => { const [a, b] = parents; parents = null; setDraft(breed(a.genome, b.genome), null, true) }, { disabled: parents.length < 2 }),
+      button('Go back', '', () => { parents = null; drawLab() }),
+    )
+  } else if (!draft) {
+    const ready = soup.size === 3 && INGREDIENTS.every((i) => soup.has(i.key) === i.needed)
+    const wrong = INGREDIENTS.find((i) => soup.has(i.key) && !i.needed)
+    const last = INGREDIENTS.find((i) => i.key === [...soup].at(-1))
+    $('tools').replaceChildren(
+      el('h2', { textContent: 'What does life need?' }),
+      el('p', { textContent: 'Choose three things for your pond.' }),
+      el('div', { className: 'row' }, INGREDIENTS.map((i) => button(i.label, '', () => { soup.has(i.key) ? soup.delete(i.key) : soup.add(i.key); drawLab() }, { 'aria-pressed': String(soup.has(i.key)) }))),
+      ...(last ? [el('p', { textContent: last.why })] : []),
+      button(ready ? 'Start life!' : soup.size >= 3 && wrong ? `Try without ${wrong.label.toLowerCase()}` : 'Start life!', 'red', () => setDraft(seedGenome(`${planet.id}:${Date.now()}`)), { disabled: !ready }),
+      ...(w.creatures.length > 1 ? [button('Raise a baby from two creatures', 'teal', () => { parents = []; drawLab() })] : []),
+      el('p', { className: 'small', textContent: 'How life really began is still a mystery. Scientists are working on it.' }),
+    )
+  } else {
+    const t = traits(draft.genome), fit = fitness(draft.genome, env)
+    $('tools').replaceChildren(
+      el('h2', { textContent: `${Math.round(fit.score * 100)}% suited to this world` }),
+      (() => { const b = el('div', { className: 'bar' }, el('i')); b.firstChild.style.width = `${fit.score * 100}%`; return b })(),
+      el('p', { textContent: `It ${fit.hint.startsWith('fits') || fit.hint.startsWith('needs') || fit.hint.startsWith('has') ? '' : fit.hint.startsWith('legs') || fit.hint.startsWith('eyes') || fit.hint.startsWith('fins') ? 'has ' : 'is '}${fit.hint}.` }),
+      ...(brood ? [el('div', { className: 'brood', 'aria-label': 'How well each of the family is suited' }, brood.map((b, i) => { const n = el('i', { className: i ? '' : 'best' }); n.style.height = `${Math.max(8, (b.score - 0.3) / 0.7 * 100)}%`; return n })), el('p', { className: 'small', textContent: 'Each bar is one of the family. The best suited one lives on.' })] : []),
+      el('div', { className: 'row' },
+        button('Next generation', 'yellow', () => { const family = evolve(draft.genome, env); setDraft(family[0].genome, family, draft.mixed); link.send({ t: 'event', kind: 'evolve' }) }),
+        button('Set it free', 'red', () => { link.send({ t: 'life', world: planet.id, genome: draft.genome, parents: draft.mixed }); draft = null; setView('surface') })),
+      el('h3', { textContent: 'Its DNA. Tap a letter to change it.' }),
+      ...GENES.map((g, i) => {
+        const bar = el('div', { className: 'bar', title: `${g.low} to ${g.high}` }, el('i'))
+        bar.firstChild.style.width = `${t[g.key] * 100}%`
+        if (g.key === 'hue') bar.firstChild.style.background = `hsl(${t.hue * 331} 72% 50%)`
+        return el('div', { className: 'gene' }, el('b', { textContent: g.label }), el('span', {}, [0, 1, 2].map((k) => {
+          const at = i * 3 + k, base = draft.genome[at]
+          return button(base, base, () => { setDraft(cycleBase(draft.genome, at), null, draft.mixed); link.send({ t: 'event', kind: 'gene' }) }, { 'aria-label': `${g.label}, letter ${k + 1}: ${base}` })
+        })), bar)
+      }),
+      button('Surprise me', '', () => setDraft(randomGenome())),
+    )
+  }
+  $('tools').scrollTop = scroll
+}
+
+// ---- Places list ------------------------------------------------------------------------
+const PLACES = [['Sol', 'Home, with eight planets'], ['TRAPPIST-1', 'Seven rocky planets'], ['Proxima Centauri', 'The nearest star to the Sun'], ['Sirius', 'The brightest star in our night sky'], ['Betelgeuse', 'A huge red star in Orion'], ['Rigel', 'A hot blue giant'], ['Helvetios', 'First Sun-like star found with a planet'], ['Vega', 'A bright white star']]
+const show = (name) => (name === 'Sol' ? 'The Sun' : name)
+function result(label, note, cls, go) {
+  const b = button(label, cls, () => { $('places').close(); go() })
+  b.append(el('small', { textContent: note }))
+  return b
+}
+function listPlaces(q = '') {
+  q = q.trim().toLowerCase()
+  let out
+  if (q) {
+    const named = Object.entries(state.names).filter(([, n]) => n.toLowerCase().includes(q)).map(([id, n]) => ({ id, name: n }))
+    const found = galaxy.named.filter((s) => show(s.name).toLowerCase().includes(q) || s.planets?.some((p) => p[0].toLowerCase().includes(q)))
+      .sort((a, b) => a.name.length - b.name.length).slice(0, 24)
+    out = [...named.slice(0, 6).map((n) => result(n.name, 'You named this star', 'yellow', () => fly(unknown(n.id)))),
+      ...found.map((s) => result(show(s.name), s.planets ? `${s.planets.length} known planet${s.planets.length > 1 ? 's' : ''}` : 'Star', '', () => fly(galaxy.find(s.name))))]
+    if (!out.length) out = [el('p', { textContent: 'Nothing with that name. Try Sirius, Kepler or Vega.' })]
+  } else {
+    out = [result('Unmapped space', 'Find a star nobody has named', 'yellow', () => fly(randomUnknown())),
+      ...PLACES.map(([n, note]) => result(show(n), note, '', () => fly(galaxy.find(n)))),
+      ...LANDMARKS.map((l) => result(l.name, l.what, '', () => fly({ ...l, landmark: true, real: true })))]
+  }
+  $('results').replaceChildren(...out)
+}
+// Rebuilds an imagined star from its id alone.
+function unknown(id) {
+  const centre = new THREE.Vector3(...id.slice(2).split(',').slice(0, 3).map((v) => v * 25))
+  return galaxy.unknownStars(centre).find((s) => s.id === id)
+}
+function randomUnknown() {
+  for (;;) {
+    const a = Math.random() * 6.283, d = 400 + Math.random() * 5000
+    const list = galaxy.unknownStars(new THREE.Vector3(Math.cos(a) * d, (Math.random() - 0.5) * 200, Math.sin(a) * d)).filter((s) => !state.names[s.id])
+    if (list.length) return list[Math.floor(Math.random() * list.length)]
+  }
+}
+$('goto').onclick = () => { $('search').value = ''; listPlaces(); $('places').showModal() }
+$('search').oninput = (e) => listPlaces(e.target.value)
+
+// ---- Taps, labels, frame loop -----------------------------------------------------------
+let down = null
+canvas.addEventListener('pointerdown', (e) => { down = e.isPrimary ? { x: e.clientX, y: e.clientY } : null })
+canvas.addEventListener('pointerup', (e) => {
+  if (!down || !e.isPrimary || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 9) { down = null; return }
+  down = null
+  const box = [e.clientX, e.clientY, innerWidth, innerHeight]
+  if (view === 'galaxy' && !galaxy.flying()) {
+    const s = galaxy.pick(...box)
+    if (s) { chosen = s; refresh() }
+  } else if (view === 'system') {
+    const p = system.pick(...box)
+    if (p) choosePlanet(p)
+  } else if (view === 'surface' && tool !== 'look') {
+    const p = surface.target(...box, tool === 'remove')
+    if (p) link.send(tool === 'remove' ? { t: 'unbuild', world: planet.id, x: p.x, y: p.y, z: p.z } : { t: 'build', world: planet.id, kind: piece, ...p })
+  }
+})
+canvas.addEventListener('pointermove', (e) => { if (view === 'surface' && tool === 'build' && e.pointerType === 'mouse') surface.hover(surface.target(e.clientX, e.clientY, innerWidth, innerHeight, false)) })
+
+const labelCache = new Map()
+const spot = new THREE.Vector3()
+let labelList = [], labelAge = 1
+function drawLabels(dt) {
+  labelAge += dt
+  if (labelAge > 0.4) {
+    labelAge = 0
+    if (view === 'galaxy') {
+      const far = galaxy.controls.getDistance() > 5000
+      labelList = galaxy.flying() ? [] : far ? [{ key: 'mapped', name: 'Our Sun and the mapped stars', pos: galaxy.star(0).pos, go() {} }] : galaxy.nearby(innerWidth < 600 ? 6 : 11).map((s) => ({ key: s.id, name: s.name, pos: s.pos, go: () => { chosen = s; refresh() } }))
+      for (const l of LANDMARKS) if (!galaxy.flying() && l.size && galaxy.controls.getDistance() > 5000) labelList.push({ key: l.id, name: l.name, pos: l.pos, go: () => { chosen = { ...l, landmark: true, real: true }; refresh() } })
+      if (chosen && !chosen.landmark && !labelList.some((l) => l.key === chosen.id)) labelList.push({ key: chosen.id, name: starName(chosen), pos: chosen.pos, go() {} })
+    } else if (view === 'system') labelList = system.labels().map((l) => ({ key: l.id, name: planetName(planets.find((p) => p.id === l.id)), pos: l.pos, lift: l.lift, go: () => choosePlanet(planets.find((p) => p.id === l.id)) }))
+    else if (view === 'surface') labelList = surface.labels().map((l) => ({ key: `c${l.id}`, name: l.name, pos: l.pos, lift: l.lift, go() {} }))
+    else labelList = []
+    const keep = new Set(labelList.map((l) => l.key))
+    for (const [k, n] of labelCache) if (!keep.has(k)) { n.remove(); labelCache.delete(k) }
+  }
+  const taken = []
+  for (const l of labelList) {
+    let n = labelCache.get(l.key)
+    if (!n) { n = button('', '', null, { tabIndex: -1 }); labelCache.set(l.key, n); $('labels').append(n) }
+    if (n.textContent !== l.name) { n.textContent = l.name; n.w = n.offsetWidth }
+    n.onclick = l.go
+    spot.copy(l.pos)
+    if (l.lift) spot.y += l.lift * 1.15
+    spot.project(active.camera)
+    const x = (spot.x * 0.5 + 0.5) * innerWidth - (view === 'galaxy' ? -9 : n.w / 2), y = (0.5 - spot.y * 0.5) * innerHeight - (view === 'galaxy' ? 12 : 30)
+    const clash = taken.some((t) => Math.abs(t.y - y) < 24 && x < t.x + t.w && t.x < x + n.w)
+    n.style.visibility = spot.z > 1 || clash || y < 60 || y > innerHeight || x + n.w < 0 || x > innerWidth ? 'hidden' : ''
+    if (!clash) taken.push({ x, y, w: n.w })
+    n.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`
+  }
+}
+
+let renderer
+function resize() {
+  if (!renderer) return
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+  renderer.setSize(innerWidth, innerHeight, false)
+  if (!active) return
+  const cam = active.camera
+  cam.aspect = innerWidth / innerHeight
+  // Keep the subject clear of the panels: they cover the right side, or the bottom on phones.
+  const narrow = innerWidth <= 820
+  if (view === 'galaxy') cam.clearViewOffset()
+  else cam.setViewOffset(innerWidth, innerHeight, narrow ? 0 : 150, narrow ? innerHeight * 0.13 : 0, innerWidth, innerHeight)
+  cam.fov = (view === 'lab' ? 38 : 52) * (cam.aspect < 0.8 && view !== 'galaxy' ? (view === 'lab' ? 2 : 1.35) : 1)
+  cam.updateProjectionMatrix()
+}
+addEventListener('resize', resize)
+
+async function start() {
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+  } catch {
+    $('sub').textContent = 'This device cannot show 3D graphics (WebGL is off).'
+    return
+  }
+  renderer.shadowMap.enabled = true
+  try {
+    galaxy = await createGalaxy(canvas, (bytes) => { $('sub').textContent = `Loading the real stars: ${Math.round(bytes / 24).toLocaleString('en')}` })
+  } catch (e) {
+    console.error(e)
+    $('sub').textContent = 'The star map did not load. Check the connection and reload the page.'
+    return
+  }
+  $('about').textContent = `${galaxy.meta.stars.toLocaleString('en')} stars and ${galaxy.meta.planets.toLocaleString('en')} planets here are real, from the HYG star database (CC BY-SA 4.0) and the Open Exoplanet Catalogue. Our galaxy has at least 100 billion stars, and most have never been mapped. Anything marked Imagined fills those gaps. Planet maps: Solar System Scope (CC BY 4.0).`
+  here = galaxy.star(0)
+  chosen = here
+  setView('galaxy')
+  const clock = new THREE.Clock()
+  let time = 0
+  renderer.setAnimationLoop(() => {
+    const dt = Math.min(clock.getDelta(), 0.1)
+    time += dt
+    active.update(dt, time)
+    drawLabels(dt)
+    renderer.render(active.scene, active.camera)
+  })
+}
+start()

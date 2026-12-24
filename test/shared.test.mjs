@@ -1,0 +1,141 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { solarPlanets, imaginedPlanets, exoPlanets, environment } from '../src/shared/worlds.js'
+import { fitness, evolve, breed, randomGenome, cycleBase, traits, isGenome, GENES } from '../src/shared/genome.js'
+import { rng } from '../src/shared/rng.js'
+import { newBrain, observe, answer, novaView, MISSIONS, favourite } from '../src/shared/brain.js'
+import { FACTS } from '../src/shared/facts.js'
+import { Universe, LIMITS } from '../src/shared/universe.js'
+import { nameChoices } from '../src/shared/names.js'
+
+const deg = (r) => ((r * 180 / Math.PI) % 360 + 360) % 360
+const A = 'A'.repeat(24)
+
+test('Earth is at heliocentric longitude 180 at the March 2026 equinox', () => {
+  const earth = solarPlanets(new Date('2026-03-20T14:46:00Z')).find((p) => p.name === 'Earth')
+  // Elements are for the J2000 equinox; precession since then is about 0.37 degrees.
+  assert.ok(Math.abs(deg(earth.angle) - 179.63) < 0.1, `got ${deg(earth.angle)}`)
+})
+
+test('Jupiter and Saturn line up at the great conjunction of December 2020 as seen from the Sun', () => {
+  const p = solarPlanets(new Date('2020-11-02T00:00:00Z')) // heliocentric conjunction, 2-3 Nov 2020
+  const at = (n) => deg(p.find((x) => x.name === n).angle)
+  assert.ok(Math.abs(at('Jupiter') - at('Saturn')) < 0.5)
+})
+
+test('the catalog puts real stars at their real distances', async () => {
+  const buf = await readFile(new URL('../public/data/stars.bin', import.meta.url))
+  const s = new Float32Array(buf.buffer, buf.byteOffset, buf.length / 4)
+  const named = JSON.parse(await readFile(new URL('../public/data/named.json', import.meta.url), 'utf8'))
+  const meta = JSON.parse(await readFile(new URL('../public/data/meta.json', import.meta.url), 'utf8'))
+  assert.equal(s.length / 6, meta.stars)
+  assert.ok(s.every(Number.isFinite))
+  const dist = (n) => { const i = named.findIndex((x) => x.name === n) * 6; assert.ok(i >= 0, n); return Math.hypot(s[i], s[i + 1], s[i + 2]) }
+  assert.equal(dist('Sol'), 0)
+  assert.ok(Math.abs(dist('Proxima Centauri') - 1.3) < 0.02)
+  assert.ok(Math.abs(dist('Sirius') - 2.64) < 0.03)
+  assert.ok(Math.abs(dist('TRAPPIST-1') - 12.4) < 0.5)
+  assert.equal(named.find((x) => x.name === 'TRAPPIST-1').planets.length, 7)
+  assert.ok(named.find((x) => x.name === 'Helvetios').planets) // 51 Pegasi b joined to its star
+})
+
+test('imagined systems are the same every time and every planet is usable', () => {
+  const star = { id: 'u:1,2,3,0', name: 'Zora', absmag: 5 }
+  assert.deepEqual(imaginedPlanets(star), imaginedPlanets(star))
+  const all = [...solarPlanets(), ...imaginedPlanets(star), ...exoPlanets([['X b', null, null, null, null, null, null]], star)]
+  for (const p of all) {
+    for (const k of ['radius', 'mass', 'temp', 'a', 'period', 'gravity', 'angle']) assert.ok(Number.isFinite(p[k]) && (k === 'angle' || p[k] > 0), `${p.name} ${k}`)
+    for (const v of Object.values(environment(p))) assert.ok(typeof v === 'boolean' || Number.isFinite(v))
+  }
+  assert.equal(environment(all[2]).dome, false)
+  assert.equal(environment(all[4]).dome, true)
+})
+
+test('selection improves creatures and never goes backwards', () => {
+  const r = rng(7), env = environment(solarPlanets()[3])
+  let g = randomGenome(r), score = fitness(g, env).score
+  const first = score
+  for (let i = 0; i < 40; i++) {
+    const [best] = evolve(g, env, r)
+    assert.ok(best.score >= score)
+    g = best.genome; score = best.score
+  }
+  assert.ok(score > 0.9 && score > first, `${first} -> ${score}`)
+})
+
+test('children inherit whole genes from their parents', () => {
+  const child = breed(A, 'T'.repeat(24), () => 0.3) // 0.3: first parent every time, no mutation
+  assert.equal(child, A)
+  assert.ok(isGenome(breed(randomGenome(), randomGenome())))
+  assert.equal(cycleBase(A, 1), 'AC' + 'A'.repeat(22))
+  assert.equal(Object.keys(traits(A)).length, GENES.length)
+})
+
+test('every fact is reachable, unique and has three distinct answers', () => {
+  assert.equal(new Set(FACTS.map((f) => f.id)).size, FACTS.length)
+  for (const f of FACTS) assert.equal(new Set(f.a).size, 3, f.id)
+})
+
+test('Nova teaches, then asks later, then spaces out what is remembered', () => {
+  const b = newBrain()
+  let t = 1e12
+  assert.match(observe(b, { kind: 'visitPlanet', name: 'Mars', tags: ['Mars', 'planet'] }, t).say, /rust/)
+  observe(b, { kind: 'visitPlanet', name: 'Mars', tags: ['Mars', 'planet'] }, t) // teaches gravity
+  const soon = observe(b, { kind: 'visitPlanet', name: 'Mars', tags: ['Mars'] }, t + 1000)
+  assert.equal(soon.quiz, null)
+  t += 200e3
+  const { quiz } = observe(b, { kind: 'visitPlanet', name: 'Mars', tags: ['Mars'] }, t)
+  assert.equal(quiz.id, 'mars')
+  const due = b.facts.mars.due
+  assert.equal(answer(b, 'Rusty dust', t).right, true)
+  assert.ok(b.facts.mars.due > due)
+  assert.equal(answer(b, 'Rusty dust', t), null) // one answer per question
+  b.quiz = { id: 'mars' }
+  assert.equal(answer(b, 'It is on fire', t).right, false)
+  assert.equal(b.facts.mars.box, 0)
+})
+
+test('missions follow interests and all can be finished', () => {
+  const b = newBrain()
+  for (let i = 0; i < 4; i++) observe(b, { kind: 'gene' })
+  assert.equal(favourite(b), 'life')
+  assert.equal(MISSIONS.find((m) => m.id === novaView(b).mission.id).topic, 'life')
+  for (let guard = 0; novaView(b).mission && guard < 300; guard++) {
+    observe(b, { kind: 'build', tags: [MISSIONS.find((m) => m.id === novaView(b).mission.id).tag] })
+  }
+  assert.equal(novaView(b).mission, null)
+})
+
+test('the universe refuses bad input', () => {
+  const u = new Universe()
+  const bad = [null, 5, {}, { t: 'life', world: 'w', genome: 'XYZ' }, { t: 'life', world: '__proto__', genome: A }, { t: 'build', world: 'w', kind: 'red', x: 99, y: 0, z: 0 },
+    { t: 'build', world: 'w', kind: 'bomb', x: 0, y: 0, z: 0 }, { t: 'build', world: 'w', kind: 'red', x: 0.5, y: 0, z: 0 }, { t: 'name', id: 'u:1', name: 'rude word' },
+    { t: 'name', id: 's:Sirius', name: 'x' }, { t: 'event', kind: 'seed' }, { t: 'answer', choice: 'x' }, { t: 'unbuild', world: 'nope', x: 0, y: 0, z: 0 }]
+  for (const m of bad) assert.deepEqual(u.handle(m), [], JSON.stringify(m))
+  assert.equal(u.state.brain.xp, 0)
+})
+
+test('naming, life and building are shared, limited and survive a restart', () => {
+  let u = new Universe()
+  const name = nameChoices('u:1,2,3,0')[2]
+  assert.equal(u.handle({ t: 'name', id: 'u:1,2,3,0', name })[0].name, name)
+  assert.deepEqual(u.handle({ t: 'name', id: 'u:1,2,3,0', name: nameChoices('u:1,2,3,0')[0] }), []) // first name stands
+  for (let i = 0; i < LIMITS.creatures + 3; i++) u.handle({ t: 'life', world: 'w', genome: A })
+  assert.equal(u.world('w').creatures.length, LIMITS.creatures)
+  u.handle({ t: 'build', world: 'w', kind: 'dome', x: 1, y: 0, z: 1 })
+  assert.deepEqual(u.handle({ t: 'build', world: 'w', kind: 'red', x: 1, y: 0, z: 1 }), [])
+  u = new Universe(JSON.parse(JSON.stringify(u.state)))
+  assert.equal(u.snapshot().names['u:1,2,3,0'], name)
+  u.handle({ t: 'unbuild', world: 'w', x: 1, y: 0, z: 1 })
+  assert.equal(u.world('w').blocks.length, 0)
+})
+
+test('Nova gets sleepy once when the play limit is reached', () => {
+  const u = new Universe()
+  u.handle({ t: 'settings', playMinutes: 2 })
+  let t = new Date(2026, 0, 5, 12).getTime(), sleepy = 0
+  for (let i = 0; i < 8; i++, t += 40e3) sleepy += u.handle({ t: 'touch' }, t).filter((m) => m.mood === 'sleepy').length
+  assert.equal(sleepy, 1)
+  assert.match(u.handle({ t: 'settings', nickname: '<b>Al\u0000' })[0].settings.nickname, /^bAl$/)
+})

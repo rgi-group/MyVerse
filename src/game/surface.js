@@ -1,0 +1,231 @@
+import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { environment } from '../shared/worlds.js'
+import { rng, clamp } from '../shared/rng.js'
+import { LIMITS } from '../shared/universe.js'
+import { creatureMesh, animateCreature, isSharedGeometry } from './creature.js'
+import { planetPalette } from './system.js'
+
+const SKY = { mars: '#d9a47c', venus: '#dba448', gas: '#e2bd8c', icegiant: '#7cc4d8', lava: '#4a1c1a', desert: '#e8bd86', ice: '#a5c8dc', rock: '#17131f' }
+const COLOURS = { red: '#ff5a36', yellow: '#ffc933', teal: '#16a394', white: '#f7f4f0', ink: '#3b3047' }
+
+function noise2(seed) {
+  const r = rng(seed), P = Array.from({ length: 6 }, () => [r() * 6.28, r() * 0.13 + 0.05, r() * 6.28])
+  return (x, z) => P.reduce((s, [a, f, p], i) => s + Math.sin((x * Math.cos(a) + z * Math.sin(a)) * f * (1 + i * 0.4) + p) / (1 + i * 0.5), 0) / 3
+}
+
+function prop(kind) {
+  const g = new THREE.Group()
+  const mesh = (geo, color, x, y, z, extra = {}) => {
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.6, ...extra }))
+    m.position.set(x, y, z); m.castShadow = true
+    g.add(m)
+    return m
+  }
+  if (COLOURS[kind]) {
+    mesh(new THREE.BoxGeometry(0.98, 0.98, 0.98), COLOURS[kind], 0, 0.5, 0).receiveShadow = true
+  } else if (kind === 'glass') mesh(new THREE.BoxGeometry(0.98, 0.98, 0.98), '#bfeef2', 0, 0.5, 0, { transparent: true, opacity: 0.45, roughness: 0.1 })
+  else if (kind === 'dome') {
+    mesh(new THREE.CylinderGeometry(2.1, 2.2, 0.25, 32), '#f7f4f0', 0, 0.12, 0)
+    mesh(new THREE.SphereGeometry(2, 32, 16, 0, 6.2832, 0, Math.PI / 2), '#c9f1f5', 0, 0.2, 0, { transparent: true, opacity: 0.32, roughness: 0.05, side: THREE.DoubleSide }).castShadow = false
+    mesh(new THREE.TorusGeometry(2, 0.05, 8, 40, Math.PI), '#ff5a36', 0, 0.2, 0)
+  } else if (kind === 'telescope') {
+    for (let i = 0; i < 3; i++) { const l = mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.3, 8), '#3b3047', Math.cos(i * 2.09) * 0.25, 0.6, Math.sin(i * 2.09) * 0.25); l.rotation.set(Math.sin(i * 2.09) * -0.35, 0, Math.cos(i * 2.09) * 0.35) }
+    const t = mesh(new THREE.CylinderGeometry(0.24, 0.17, 1.4, 20), '#f7f4f0', 0, 1.4, 0); t.rotation.set(0.7, 0, 0)
+    const r = mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.14, 20), '#ff5a36', 0, 1.9, 0.42); r.rotation.set(0.7, 0, 0)
+  } else if (kind === 'rocket') {
+    mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.9, 24), '#f7f4f0', 0, 1.4, 0)
+    mesh(new THREE.ConeGeometry(0.42, 0.9, 24), '#ff5a36', 0, 2.8, 0)
+    mesh(new THREE.SphereGeometry(0.17, 16, 12), '#16a394', 0, 1.8, 0.36)
+    for (let i = 0; i < 3; i++) { const f = mesh(new THREE.BoxGeometry(0.08, 0.8, 0.5), '#ff5a36', Math.sin(i * 2.09) * 0.5, 0.45, Math.cos(i * 2.09) * 0.5); f.rotation.y = i * 2.09 }
+  } else if (kind === 'tree') {
+    mesh(new THREE.CylinderGeometry(0.1, 0.16, 0.9, 8), '#7a4f33', 0, 0.45, 0)
+    mesh(new THREE.IcosahedronGeometry(0.6, 1), '#4caf50', 0, 1.3, 0, { flatShading: true })
+    mesh(new THREE.IcosahedronGeometry(0.4, 1), '#6cc56f', 0.2, 1.8, 0.1, { flatShading: true })
+  } else if (kind === 'lamp') {
+    mesh(new THREE.CylinderGeometry(0.05, 0.08, 1.4, 10), '#3b3047', 0, 0.7, 0)
+    mesh(new THREE.SphereGeometry(0.24, 20, 14), '#ffe9a0', 0, 1.5, 0, { emissive: '#ffc933', emissiveIntensity: 1.3 })
+  }
+  return g
+}
+function free(o) {
+  o.traverse((m) => {
+    if (m.geometry && !isSharedGeometry(m.geometry)) m.geometry.dispose()
+    for (const x of [m.material].flat()) x?.dispose()
+    if (m.isInstancedMesh) m.dispose()
+  })
+  o.removeFromParent()
+}
+
+export function createSurface(canvas, planet, sunColour) {
+  const env = environment(planet), palette = planetPalette(planet), hill = noise2(`land:${planet.id}`), r = rng(`rocks:${planet.id}`)
+  const cloudy = planet.type === 'gas' || planet.type === 'icegiant'
+  const skyColour = new THREE.Color(planet.id === 'sol:Earth' ? '#7cc3ee' : planet.type === 'temperate' ? ['#8fd0e6', '#c7b6e6', '#f0c9a4'][Math.floor(r() * 3)] : SKY[planet.type])
+  const ground = new THREE.Color(planet.type === 'temperate' ? palette[1] : planet.type === 'lava' ? '#4b2f2c' : palette[planet.type === 'ice' ? 1 : 0])
+  const scene = new THREE.Scene()
+  scene.background = skyColour
+  scene.fog = new THREE.Fog(skyColour, 45, 125)
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400)
+  camera.position.set(9, 7, 15)
+  const controls = new OrbitControls(camera, canvas)
+  Object.assign(controls, { enableDamping: true, minDistance: 4, maxDistance: 42, maxPolarAngle: 1.5, screenSpacePanning: false })
+  controls.target.set(0, 1, 0)
+
+  scene.add(new THREE.HemisphereLight(skyColour.clone().lerp(new THREE.Color('#fff'), 0.5), ground, 1.5))
+  const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(...sunColour).lerp(new THREE.Color('#fff'), 0.55), 2.6)
+  sun.position.set(18, 26, 12)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(2048, 2048)
+  Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, far: 80 })
+  sun.shadow.normalBias = 0.04
+  scene.add(sun)
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(clamp(9 / Math.sqrt(planet.a), 2.5, 16), 32, 20), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(...sunColour).lerp(new THREE.Color('#fff'), 0.4), fog: false }))
+  ball.position.set(-70, 62, -190)
+  scene.add(ball)
+
+  const wet = !env.dome && env.water > 0.3 && planet.type !== 'ice'
+  const height = (x, z) => {
+    const d = Math.hypot(x, z), k = clamp((d - 20) / 16)
+    return cloudy ? (k > 0 ? -3 : 0) : k * k * (hill(x, z) * 7 + (wet ? -1.2 : 3) + clamp((d - 55) / 40) * 9)
+  }
+  const land = new THREE.PlaneGeometry(230, 230, 130, 130).rotateX(-Math.PI / 2)
+  const lp = land.attributes.position, col = new Float32Array(lp.count * 3), c = new THREE.Color()
+  for (let i = 0; i < lp.count; i++) {
+    const x = lp.getX(i), z = lp.getZ(i), y = height(x, z)
+    lp.setY(i, y)
+    c.copy(ground).offsetHSL(0, 0, hill(x * 5, z * 5) * 0.035 + clamp(y / 14) * 0.13).toArray(col, i * 3)
+  }
+  land.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  land.computeVertexNormals()
+  const floor = new THREE.Mesh(land, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: !cloudy }))
+  floor.receiveShadow = true
+  scene.add(floor)
+  if (cloudy) {
+    // Giants have no ground, so explorers get a floating platform.
+    floor.position.y = -6
+    const deck = new THREE.Mesh(new THREE.CylinderGeometry(21, 17, 1.6, 56), new THREE.MeshStandardMaterial({ color: '#f2ede6', roughness: 0.7 }))
+    deck.position.y = -0.8; deck.receiveShadow = true
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(21, 0.35, 12, 72).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#ff5a36', roughness: 0.5 }))
+    scene.add(deck, rim)
+  } else {
+    if (wet || planet.type === 'lava') {
+      const sea = new THREE.Mesh(new THREE.CircleGeometry(150, 48).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial(planet.type === 'lava' ? { color: '#ff6a1f', emissive: '#ff4a10', emissiveIntensity: 0.8 } : { color: palette[0], roughness: 0.12, metalness: 0.1 }))
+      sea.position.y = -0.55
+      scene.add(sea)
+    }
+    const rocks = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: ground.clone().offsetHSL(0, -0.08, -0.1), flatShading: true, roughness: 1 }), 130)
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion()
+    for (let i = 0; i < 130; i++) {
+      const a = r() * 6.2832, d = 22 + r() * 60, s = 0.3 + r() ** 3 * 3.2, x = Math.cos(a) * d, z = Math.sin(a) * d
+      q.setFromEuler(new THREE.Euler(r() * 3, r() * 3, r() * 3))
+      rocks.setMatrixAt(i, m.compose(new THREE.Vector3(x, height(x, z) + s * 0.2, z), q, new THREE.Vector3(s, s * 0.8, s)))
+    }
+    rocks.castShadow = true
+    scene.add(rocks)
+  }
+
+  const ghost = new THREE.Mesh(new THREE.BoxGeometry(1.02, 1.02, 1.02), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35, depthWrite: false }))
+  ghost.visible = false
+  scene.add(ghost)
+
+  const blocks = new Map(), animals = new Map()
+  const key = (b) => `${b.x},${b.y},${b.z}`
+  const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hitPoint = new THREE.Vector3()
+
+  function aim(x, y, w, h) {
+    ray.setFromCamera(new THREE.Vector2(x / w * 2 - 1, 1 - y / h * 2), camera)
+    const hit = ray.intersectObjects([...blocks.values()].map((b) => b.group), true)[0]
+    if (hit) {
+      let o = hit.object
+      while (!o.userData.block) o = o.parent
+      return { block: o.userData.block, normal: hit.face.normal.clone().transformDirection(hit.object.matrixWorld) }
+    }
+    return ray.ray.intersectPlane(plane, hitPoint) ? { ground: hitPoint } : null
+  }
+
+  return {
+    scene, camera, controls, env,
+    sync(world) {
+      const keep = new Set(world.blocks.map((b) => key(b) + b.kind))
+      for (const [k, b] of blocks) if (!keep.has(k + b.kind)) { free(b.group); blocks.delete(k) }
+      for (const b of world.blocks) if (!blocks.has(key(b))) {
+        const group = prop(b.kind)
+        group.position.set(b.x, b.y, b.z)
+        group.userData.block = b
+        scene.add(group)
+        blocks.set(key(b), { group, kind: b.kind })
+      }
+      for (const c of world.creatures) if (!animals.has(c.id)) {
+        const mesh = creatureMesh(c.genome), a = Math.random() * 6.28
+        mesh.position.set(Math.cos(a) * 5, 0, Math.sin(a) * 5)
+        scene.add(mesh)
+        animals.set(c.id, { mesh, c, goal: null, wait: Math.random() * 3 })
+      }
+      const alive = new Set(world.creatures.map((c) => c.id))
+      for (const [id, a] of animals) if (!alive.has(id)) { free(a.mesh); animals.delete(id) }
+    },
+    // Where a new piece would go for a tap: on the ground, or against the face that was tapped.
+    target(x, y, w, h, removing) {
+      const a = aim(x, y, w, h)
+      if (!a) return null
+      if (removing) return a.block ?? null
+      let p
+      if (a.block) {
+        const solid = COLOURS[a.block.kind] || a.block.kind === 'glass'
+        const n = solid ? a.normal.round() : new THREE.Vector3(0, 1, 0)
+        p = { x: a.block.x + n.x, y: a.block.y + n.y, z: a.block.z + n.z }
+      } else p = { x: Math.round(a.ground.x), y: 0, z: Math.round(a.ground.z) }
+      p = { x: p.x + 0, y: p.y + 0, z: p.z + 0 }
+      return Math.abs(p.x) <= LIMITS.span && Math.abs(p.z) <= LIMITS.span && p.y >= 0 && p.y <= LIMITS.height ? p : null
+    },
+    hover(p) { ghost.visible = !!p; if (p) ghost.position.set(p.x, p.y + 0.5, p.z) },
+    update(dt, time) {
+      for (const a of animals.values()) {
+        const p = a.mesh.position
+        if (a.goal) {
+          const dx = a.goal.x - p.x, dz = a.goal.z - p.z, d = Math.hypot(dx, dz)
+          const step = dt * 1.3
+          const nx = p.x + dx / d * step, nz = p.z + dz / d * step
+          if (d < 0.2 || blocks.has(`${Math.round(nx)},0,${Math.round(nz)}`)) { a.goal = null; a.wait = 1 + Math.random() * 4 } else {
+            p.x = nx; p.z = nz
+            const want = Math.atan2(dx, dz), diff = Math.atan2(Math.sin(want - a.mesh.rotation.y), Math.cos(want - a.mesh.rotation.y))
+            a.mesh.rotation.y += diff * Math.min(1, dt * 5)
+          }
+        } else if ((a.wait -= dt) < 0) { const t = Math.random() * 6.28, d = Math.random() * 13; a.goal = { x: Math.cos(t) * d, z: Math.sin(t) * d } }
+        animateCreature(a.mesh, time + a.c.id, !!a.goal)
+      }
+      controls.target.set(clamp(controls.target.x, -14, 14), clamp(controls.target.y, 0.5, 10), clamp(controls.target.z, -14, 14))
+      controls.update(dt)
+      if (camera.position.y < 0.6) camera.position.y = 0.6
+    },
+    labels: () => [...animals.values()].map((a) => ({ name: a.c.name, id: a.c.id, pos: a.mesh.position, lift: a.mesh.userData.height })),
+    dispose() { controls.dispose(); while (scene.children.length) free(scene.children[0]); sun.shadow.map?.dispose() },
+  }
+}
+
+// The Life Lab: one creature on a lit stand, rebuilt whenever its DNA changes.
+export function createLab(canvas) {
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color('#0f7d74')
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 60)
+  camera.position.set(2.6, 2.3, 5.4)
+  const controls = new OrbitControls(camera, canvas)
+  Object.assign(controls, { enablePan: false, enableDamping: true, autoRotate: !matchMedia('(prefers-reduced-motion: reduce)').matches, autoRotateSpeed: 1.2, minDistance: 3, maxDistance: 9, maxPolarAngle: 1.5 })
+  controls.target.set(0, 0.95, 0)
+  const key = new THREE.DirectionalLight('#fff4dd', 3)
+  key.position.set(3, 6, 4); key.castShadow = true
+  key.shadow.normalBias = 0.03
+  const stand = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.7, 0.3, 48), new THREE.MeshStandardMaterial({ color: '#ffc933', roughness: 0.6 }))
+  stand.position.y = -0.15; stand.receiveShadow = true
+  scene.add(key, new THREE.HemisphereLight('#d8fff8', '#0a4f49', 1.6), stand)
+  let mesh = null, pop = 1
+  return {
+    scene, camera, controls,
+    show(genome) { if (mesh) free(mesh); mesh = genome ? creatureMesh(genome) : null; if (mesh) { scene.add(mesh); pop = 0.86 } },
+    update(dt, time) {
+      if (mesh) { pop += (1 - pop) * Math.min(1, dt * 9); mesh.scale.setScalar(pop); animateCreature(mesh, time, false) }
+      controls.update(dt)
+    },
+    dispose() { controls.dispose(); while (scene.children.length) free(scene.children[0]) },
+  }
+}

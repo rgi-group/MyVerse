@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MyVerse</title>
+<meta name="claude:search" content="MyVerse is a 3D space exploration game for children. Fly through a map of over 112,000 real stars, land on planets, build with blocks, and design creatures from DNA letters in a life lab. Nova, an orange robot companion, gives missions and quizzes. Also: galaxy simulator, star map, creature builder, educational sandbox.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0a14">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body class="game" data-view="loading">
+<canvas id="sky" aria-label="3D view. Drag to look around, pinch or scroll to zoom, tap to choose."></canvas>
+<div id="labels"></div>
+
+<header>
+  <button id="back" class="white" hidden></button>
+  <div id="place"><h1 id="title">MyVerse</h1><p id="sub">Loading the real stars</p></div>
+  <button id="goto" class="yellow" hidden>Go to</button>
+</header>
+
+<section id="nova" aria-live="polite">
+  <button id="face" aria-label="Nova, your robot friend. Tap to say hello."></button>
+  <div id="talk">
+    <p id="say">Hello! I am Nova. I am counting the stars.</p>
+    <div id="quiz" class="row"></div>
+    <div id="mission"></div>
+  </div>
+</section>
+
+<section id="card" hidden></section>
+<section id="tools" hidden></section>
+
+<dialog id="places">
+  <form method="dialog"><h2>Where shall we go?</h2><button class="white">Close</button></form>
+  <input id="search" type="search" placeholder="Search for a star or planet" autocomplete="off" aria-label="Search for a star or planet">
+  <div id="results"></div>
+  <p id="about" class="small"></p>
+</dialog>
+<script type="module" src="/src/game/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,129 @@
+// The MyVerse base station. Runs on the Raspberry Pi inside the robot (or any computer):
+// serves the game and the companion app, holds the shared universe, and drives the body.
+import http from 'node:http'
+import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import { fileURLToPath } from 'node:url'
+import { WebSocketServer } from 'ws'
+import { Universe } from '../src/shared/universe.js'
+import { createBody } from './body.mjs'
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml', '.bin': 'application/octet-stream' }
+
+export async function startServer({ port = 8080, dist = path.join(root, 'dist'), file = path.join(root, 'data', 'universe.json'), serial, speech = false, log = console.log } = {}) {
+  await mkdir(path.dirname(file), { recursive: true })
+  let saved = null
+  if (existsSync(file)) {
+    // A damaged save is set aside, never overwritten.
+    try { saved = JSON.parse(await readFile(file, 'utf8')) } catch {
+      await rename(file, `${file}.damaged-${Date.now()}`)
+      log('The saved universe could not be read. It was set aside and a new one started.')
+    }
+  }
+  const universe = new Universe(saved)
+
+  let dirty = false, writing = Promise.resolve()
+  const save = () => {
+    if (!dirty) return writing
+    dirty = false
+    const json = JSON.stringify(universe.state)
+    writing = writing.then(async () => {
+      await writeFile(`${file}.tmp`, json)
+      await rename(`${file}.tmp`, file) // atomic, so pulling the plug cannot leave half a file
+    }).catch((e) => { dirty = true; log(`Could not save: ${e.message}`) })
+    return writing
+  }
+  const saver = setInterval(save, 3000)
+
+  const server = http.createServer(async (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405).end()
+    let name
+    try { name = decodeURIComponent(new URL(req.url, 'http://x').pathname) } catch { return res.writeHead(400).end() }
+    if (name === '/') name = '/index.html'
+    if (name === '/companion') name = '/companion.html'
+    const target = path.normalize(path.join(dist, name))
+    if (!target.startsWith(dist + path.sep) || name.includes('\0')) return res.writeHead(403).end()
+    try {
+      const body = await readFile(target)
+      res.writeHead(200, { 'content-type': TYPES[path.extname(target)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', 'cache-control': name.startsWith('/assets/') ? 'max-age=31536000, immutable' : 'no-cache' })
+      res.end(req.method === 'HEAD' ? undefined : body)
+    } catch {
+      res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found. Run "npm run build" first?')
+    }
+  })
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 })
+  server.on('upgrade', (req, socket, head) => {
+    // Only pages served by this machine may connect, so other websites open in a
+    // browser on the same network cannot reach the robot.
+    let sameSite = false
+    try { sameSite = new URL(req.headers.origin).host === req.headers.host } catch { /* no or bad origin */ }
+    if (!sameSite || req.url !== '/ws' || wss.clients.size >= 32) return socket.destroy()
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))
+  })
+
+  const body = await createBody({
+    path: serial, speech, log,
+    onTouch: () => apply({ t: 'touch' }),
+    onStatus: (connected) => broadcast({ t: 'body', connected }),
+  })
+  function broadcast(msg) {
+    const text = JSON.stringify(msg)
+    for (const c of wss.clients) if (c.readyState === 1) c.send(text)
+  }
+  function apply(msg) {
+    const out = universe.handle(msg)
+    if (out.length) dirty = true
+    for (const m of out) {
+      broadcast(m)
+      if (m.t === 'nova') body.react(m, universe.state.settings)
+      if (m.t === 'settings' || m.t === 'state') body.settings(universe.state.settings)
+    }
+  }
+  body.settings(universe.state.settings)
+
+  wss.on('connection', (ws) => {
+    let budget = 40
+    const refill = setInterval(() => { budget = Math.min(40, budget + 20) }, 1000)
+    ws.alive = true
+    ws.on('pong', () => { ws.alive = true })
+    ws.on('error', () => {})
+    ws.on('close', () => clearInterval(refill))
+    ws.on('message', (data) => {
+      if (budget-- <= 0) return
+      try { apply(JSON.parse(data)) } catch { /* not a valid message */ }
+    })
+    ws.send(JSON.stringify(universe.snapshot()))
+    ws.send(JSON.stringify({ t: 'body', connected: body.connected() }))
+  })
+  const heartbeat = setInterval(() => {
+    for (const c of wss.clients) {
+      if (!c.alive) { c.terminate(); continue }
+      c.alive = false
+      c.ping()
+    }
+  }, 20000)
+
+  await new Promise((ok, bad) => { server.once('error', bad); server.listen(port, ok) })
+  return {
+    port: server.address().port, universe,
+    async close() {
+      clearInterval(saver); clearInterval(heartbeat)
+      for (const c of wss.clients) c.terminate()
+      body.close()
+      await new Promise((ok) => server.close(ok))
+      await save()
+    },
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const app = await startServer({ port: +(process.env.PORT ?? 8080), serial: process.env.NOVA_SERIAL, speech: process.env.NOVA_SPEECH === '1' })
+  console.log('MyVerse is running. Open one of these on the same Wi-Fi:')
+  const hosts = Object.values(os.networkInterfaces()).flat().filter((i) => i.family === 'IPv4').map((i) => (i.internal ? 'localhost' : i.address))
+  for (const h of hosts) console.log(`  Game       http://${h}:${app.port}/\n  Companion  http://${h}:${app.port}/companion`)
+  for (const s of ['SIGINT', 'SIGTERM']) process.once(s, async () => { await app.close(); process.exit(0) })
+}

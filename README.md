@@ -1,1 +1,67 @@
 # MyVerse
+
+A 3D space game for children, with a robot friend called Nova who learns alongside them.
+
+- **Explore** a map of 112,397 real stars and 5,030 real planets, then keep going into unmapped space, where stars are imagined and the first person to arrive names them.
+- **Make life** in the Life Lab: mix a pond, edit DNA letters, let generations adapt to a world, set creatures free and raise babies from two parents.
+- **Build** on any planet with blocks, domes, rockets and telescopes.
+- **Grow Nova.** Nova notices what the child enjoys, picks missions to match, teaches facts and asks about them again days later.
+
+Nova lives on screen, on a phone, and in a robot body you can build.
+
+## Try it on a computer
+
+Needs Node 22 or newer.
+
+```sh
+npm install
+npm run build
+npm start
+```
+
+Open the addresses it prints: the game on a tablet or computer, the companion on a phone on the same Wi-Fi. With no server the game still works and saves in the browser.
+
+## Put it in the robot
+
+See [docs/robot.md](docs/robot.md) for parts, wiring, the Raspberry Pi set-up and the Arduino sketch.
+
+## What is real and what is imagined
+
+Every place carries a Real or Imagined tag. A full 1:1 copy of our galaxy is not possible for anyone yet: it holds at least 100 billion stars, and most have never been mapped.
+
+| Real | Imagined |
+|---|---|
+| Star positions, brightness and colour | Stars marked "Unmapped" |
+| Known planets, with sizes and orbits where measured (guesses are marked) | Colours and landscapes of planets around other stars |
+| Where our own planets are today, and their surface maps | Planets of stars where none are known yet |
+| Positions of nearby galaxies and the galactic centre | The drawn shape of the Milky Way's arms |
+
+The biology is a simplified teaching model. Codons, mutation, inheritance and selection are real ideas; one gene per body part is not how most real traits work.
+
+## Children's privacy
+
+- No accounts, adverts, tracking, camera or microphone. Nothing is sent to the internet by this code. (Some browsers use an online voice for speech; turn Nova's voice off in the companion if that matters.)
+- Children pick names from generated lists, so there is no free text for others to see.
+- Settings sit behind a small sum. That keeps young children out; it is not security. Anyone on the home Wi-Fi can open the game, so do not expose the server to the internet.
+
+Opening the universe to other families needs accounts, moderation and legal work first (COPPA in the US, similar laws elsewhere).
+
+## Code map
+
+| Folder | What it does |
+|---|---|
+| `src/shared` | Rules used everywhere: Nova's brain, DNA, planets, shared universe |
+| `src/game` | The 3D game |
+| `src/companion` | The phone app |
+| `server` | Base station on the Raspberry Pi, and the link to the body |
+| `firmware` | Arduino sketch |
+| `scripts/build-data.mjs` | Rebuilds the star map from the catalogs (`npm run data`) |
+
+`npm test` runs the tests. `npm run dev` with `npm start` gives live reload.
+
+## Credits
+
+- Stars: [HYG Database](https://github.com/astronexus/HYG-Database), CC BY-SA 4.0. The files in `public/data` are derived from it and carry the same licence.
+- Planets: [Open Exoplanet Catalogue](https://github.com/OpenExoplanetCatalogue/open_exoplanet_catalogue).
+- Planet maps: [Solar System Scope](https://www.solarsystemscope.com/textures/), CC BY 4.0, resized.
+- Font: Baloo 2, SIL Open Font License.
