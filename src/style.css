@@ -94,3 +94,14 @@ dialog form { display: flex; justify-content: space-between; align-items: center
 .app label { display: grid; gap: 4px } .app label.on { display: flex; align-items: center; gap: 12px; min-height: 44px }
 .app input[type=checkbox] { width: 28px; height: 28px; accent-color: var(--teal); flex: none }
 .app a { color: var(--ink) }
+
+#warp { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity .45s }
+#warp.on { opacity: 1 }
+#banner { position: fixed; left: 0; right: 0; top: 34%; padding: 0 20px; text-align: center; color: #fff; text-shadow: 0 1px 12px #0d0a14, 0 0 4px #0d0a14; pointer-events: none; opacity: 0; text-transform: uppercase }
+#banner b { display: block; font-size: clamp(24px, 6vw, 56px); font-weight: 600; letter-spacing: .28em; margin-right: -.28em; line-height: 1.15; overflow-wrap: anywhere }
+#banner span { display: inline-block; margin-top: 8px; padding-top: 6px; border-top: 2px solid #fffc; font-size: clamp(13px, 2.4vw, 18px); letter-spacing: .3em; margin-right: -.3em }
+#banner.show { animation: banner 4.6s both }
+@keyframes banner { 0% { opacity: 0; transform: translateY(10px) } 12%, 72% { opacity: 1; transform: none } 100% { opacity: 0 } }
+.finds { display: grid; gap: 6px; font-size: 15px; line-height: 1.25 }
+@media (max-width: 820px) { #banner { top: 44% } }
+@media (prefers-reduced-motion: reduce) { #warp { transition: none } #banner.show { animation-duration: 3s; animation-timing-function: steps(1) } }

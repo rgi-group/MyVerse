@@ -175,6 +175,14 @@ test('time away from the game does not count as play', () => {
   assert.equal(u.state.play.ms, 60e3)
 })
 
+test('scanning counts as exploring planets, and unknown events are ignored', () => {
+  const u = new Universe()
+  assert.equal(u.handle({ t: 'event', kind: 'scan' }).length, 1)
+  assert.equal(u.state.brain.xp, 1)
+  assert.equal(u.state.brain.interests.planets, 1)
+  assert.deepEqual(u.handle({ t: 'event', kind: 'cheat' }), [])
+})
+
 test('the Mars mission needs a landing', () => {
   const b = newBrain()
   observe(b, { kind: 'visitPlanet', name: 'Mars', tags: ['planet', 'Mars'] })

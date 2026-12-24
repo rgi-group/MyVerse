@@ -13,7 +13,7 @@ const QUIZ_GAP = 90e3
 const EVENTS = {
   visitStar: { topic: 'stars', xp: 5 }, visitPlanet: { topic: 'planets', xp: 6 }, land: { topic: 'planets', xp: 4 },
   nameStar: { topic: 'stars', xp: 10 }, gene: { topic: 'life', xp: 1 }, seed: { topic: 'life', xp: 12 },
-  evolve: { topic: 'life', xp: 2 }, breed: { topic: 'life', xp: 10 }, build: { topic: 'build', xp: 1 }, touch: { xp: 1 },
+  evolve: { topic: 'life', xp: 2 }, breed: { topic: 'life', xp: 10 }, build: { topic: 'build', xp: 1 }, touch: { xp: 1 }, scan: { topic: 'planets', xp: 1 },
 }
 
 export const MISSIONS = [

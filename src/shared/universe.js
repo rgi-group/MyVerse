@@ -8,7 +8,7 @@ export const LIMITS = { creatures: 12, blocks: 500, worlds: 500, names: 5000, sp
 export const BLOCKS = ['red', 'yellow', 'teal', 'white', 'ink', 'glass', 'dome', 'telescope', 'rocket', 'tree', 'lamp']
 const TAGS = new Set(['sun', 'star', 'planet', 'redStar', 'blueStar', 'giantStar', 'exoplanet', 'imagined', 'galaxyCentre', 'farGalaxy',
   'Mercury', 'Venus', 'Earth', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune'])
-const CLIENT_EVENTS = new Set(['visitStar', 'visitPlanet', 'land', 'gene', 'evolve'])
+const CLIENT_EVENTS = new Set(['visitStar', 'visitPlanet', 'land', 'gene', 'evolve', 'scan'])
 
 const isId = (v) => typeof v === 'string' && v.length > 0 && v.length <= 80 && !v.includes('__')
 const inSpan = (v) => Number.isInteger(v) && Math.abs(v) <= LIMITS.span

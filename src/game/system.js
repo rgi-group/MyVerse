@@ -59,7 +59,24 @@ function ringMesh(radius, p) {
 export function createSystem(canvas, star, planets) {
   const scene = new THREE.Scene()
   scene.background = new THREE.Color('#0d0a14')
-  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 2000)
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 4000)
+  // Soft coloured mist behind everything. Real space is black; this is only for beauty.
+  const tint = rng(`mist:${star.id}`), hue = tint()
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(3000, 32, 20), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    uniforms: { a: { value: new THREE.Color().setHSL(hue, 0.75, 0.5) }, b: { value: new THREE.Color().setHSL((hue + 0.3 + tint() * 0.3) % 1, 0.8, 0.5) }, seed: { value: tint() * 40 } },
+    vertexShader: 'varying vec3 d; void main(){ d = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    fragmentShader: `varying vec3 d; uniform vec3 a, b; uniform float seed;
+      float h(vec3 p){ p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+      float N(vec3 x){ vec3 i = floor(x), f = fract(x); f = f*f*(3.-2.*f);
+        return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z); }
+      float F(vec3 p){ return N(p)*.5 + N(p*2.1)*.27 + N(p*4.3)*.15 + N(p*8.7)*.08; }
+      void main(){ vec3 v = normalize(d); float f = F(v * 1.6 + seed), g = F(v * 2.3 - seed + f);
+        vec3 col = vec3(.035, .028, .06) + a * pow(f, 3.2) * .5 + b * pow(g, 3.6) * .45;
+        gl_FragColor = vec4(col, 1.);
+        #include <colorspace_fragment>
+      }`,
+  })))
   const controls = new OrbitControls(camera, canvas)
   const gap = 5.2, first = 9, edge = first + gap * Math.max(planets.length - 1, 0)
   camera.position.set(0, edge * 0.85 + 6, edge * 1.15 + 9)
@@ -100,7 +117,9 @@ export function createSystem(canvas, star, planets) {
   const v = new THREE.Vector3()
   return {
     scene, camera, controls,
-    focus(id) { focus = bodies.find((b) => b.p.id === id) ?? null; if (focus) focus.arrive = false },
+    focus(id) { focus = bodies.find((b) => b.p.id === id) ?? null; if (focus) { focus.arrive = false; focus.dive = false } controls.minDistance = 4 },
+    // Rushes in towards a planet, for landing.
+    dive(id) { focus = bodies.find((b) => b.p.id === id) ?? null; if (focus) { focus.arrive = false; focus.dive = true; controls.minDistance = 0.1 } },
     update(dt) {
       for (const b of bodies) {
         b.mesh.rotateY(dt * 0.12)
@@ -111,7 +130,7 @@ export function createSystem(canvas, star, planets) {
       controls.target.lerp(target, Math.min(1, dt * 4))
       camera.position.add(before.subVectors(controls.target, before))
       if (focus) {
-        const want = focus.radius * 7 + 1.5, off = camera.position.clone().sub(controls.target), d = off.length()
+        const want = focus.dive ? focus.radius * 1.6 : focus.radius * 7 + 1.5, off = camera.position.clone().sub(controls.target), d = off.length()
         if (focus.arrive !== true) { camera.position.copy(controls.target).add(off.multiplyScalar(1 + (want / d - 1) * Math.min(1, dt * 3))); if (Math.abs(d - want) < want * 0.05) focus.arrive = true }
       }
       controls.update(dt)

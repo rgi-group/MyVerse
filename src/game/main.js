@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { createGalaxy, LANDMARKS, LY } from './galaxy.js'
-import { createSystem } from './system.js'
+import { createSystem, planetPalette } from './system.js'
+import { worldLook } from './look.js'
 import { createSurface, createLab } from './surface.js'
 import { starTemp, starKind, tempColour } from './colour.js'
 import { solarPlanets, exoPlanets, imaginedPlanets, TYPE_LABEL } from '../shared/worlds.js'
@@ -29,7 +30,8 @@ const state = { names: {}, worlds: {}, settings: { voice: true }, body: false }
 let galaxy, view = 'loading', active = null, system = null, surface = null, lab = null
 let here = null, chosen = null, planet = null, planets = []
 let tool = 'look', piece = 'red', draft = null, soup = new Set(), brood = null, parents = null, release = null, quiz = null
-let touched = false
+let touched = false, busy = false, found = []
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 
 // ---- Nova -------------------------------------------------------------------------------
 function showQuiz(q) {
@@ -161,11 +163,30 @@ function fly(s) {
     refresh()
   }, s.landmark ? null : tempColour(starTemp(s.ci)))
 }
+// Big thin letters across the sky when you arrive somewhere.
+function announce(name, note) {
+  const b = $('banner')
+  b.firstChild.textContent = name
+  b.lastChild.textContent = note
+  b.classList.remove('show')
+  void b.offsetWidth
+  b.classList.add('show')
+}
+// Changes the scene behind a wash of colour, like flying through the air of a planet.
+function through(colour, change) {
+  if (busy) return
+  if (calm) return change()
+  busy = true
+  $('warp').style.background = colour
+  $('warp').classList.add('on')
+  setTimeout(() => { busy = false; change(); $('warp').classList.remove('on') }, 470)
+}
 function enterSystem() {
   planets = here.id === 's:Sol' ? solarPlanets() : here.planets ? exoPlanets(here.planets, here) : imaginedPlanets(here)
   system = createSystem(canvas, here, planets)
   chosen = null
   setView('system')
+  announce(starName(here), planets.length === 1 ? 'One planet' : `${planets.length} planets`)
 }
 function choosePlanet(p) {
   chosen = p
@@ -177,15 +198,22 @@ function choosePlanet(p) {
   refresh()
 }
 function land() {
-  planet = chosen
-  tool = 'look'
-  surface = createSurface(canvas, planet, tempColour(starTemp(here.ci)))
-  surface.sync(world())
-  setView('surface')
-  link.send({ t: 'event', kind: 'land', name: planetName(planet), tags: planet.id.startsWith('sol:') ? [planet.name] : [] })
+  const p = chosen
+  if (busy) return
+  system.dive(p.id)
+  through(`#${worldLook(p, planetPalette(p)).horizon.getHexString()}`, () => {
+    planet = p
+    tool = 'look'
+    found = []
+    surface = createSurface(canvas, planet, tempColour(starTemp(here.ci)), planets)
+    surface.sync(world())
+    setView('surface')
+    announce(planetName(planet), TYPE_LABEL[planet.type])
+    link.send({ t: 'event', kind: 'land', name: planetName(planet), tags: planet.id.startsWith('sol:') ? [planet.name] : [] })
+  })
 }
 $('back').onclick = () => {
-  if (view === 'lab') { draft = null; setView('surface') } else if (view === 'surface') { chosen = planet; setView('system') } else { chosen = here; setView('galaxy') }
+  if (view === 'lab') { draft = null; setView('surface') } else if (view === 'surface') through('#0d0a14', () => { chosen = planet; system.focus(planet.id); setView('system') }); else if (!busy) { chosen = here; setView('galaxy') }
 }
 
 // ---- Cards ------------------------------------------------------------------------------
@@ -218,21 +246,30 @@ function planetCard(p) {
 
 const PIECES = [['red', '#ff5a36'], ['yellow', '#ffc933'], ['teal', '#16a394'], ['white', '#f7f4f0'], ['ink', '#3b3047'], ['glass', '#bfeef2'], ['dome', ''], ['telescope', ''], ['rocket', ''], ['tree', ''], ['lamp', '']]
 function drawTools() {
-  const w = world(), set = (t) => () => { tool = t; surface.hover(null); drawTools() }
+  const w = world(), set = (t) => () => { tool = t; surface.hover(null); if (t !== 'look') surface.goHome(); drawTools() }
   $('tools').hidden = false
   $('tools').replaceChildren(
-    el('div', { className: 'row' }, button('Look', '', set('look'), { 'aria-pressed': String(tool === 'look') }), button('Build', '', set('build'), { 'aria-pressed': String(tool !== 'look') }), button('Life Lab', 'teal', openLab)),
+    el('div', { className: 'row' }, button('Look', '', set('look'), { 'aria-pressed': String(tool === 'look') }), button('Build', '', set('build'), { 'aria-pressed': String(tool !== 'look') }), button('Life Lab', 'teal', openLab), tool === 'look' && button('Scan', 'yellow', scan)),
     tool === 'look'
-      ? el('p', { textContent: `${w.creatures.length} creature${w.creatures.length === 1 ? '' : 's'} and ${w.blocks.length} building piece${w.blocks.length === 1 ? '' : 's'} here.${surface.env.dome ? ' This world is too harsh for life outside, so creatures live in invisible domes.' : ''}` })
+      ? el('p', { textContent: `${w.creatures.length} creature${w.creatures.length === 1 ? '' : 's'} and ${w.blocks.length} building piece${w.blocks.length === 1 ? '' : 's'} here.${surface.env.dome ? ' This world is too harsh for life outside, so creatures live in invisible domes.' : ''} Tap the ground to walk.` })
       : el('div', { className: 'pieces' },
         PIECES.map(([k, c]) => {
-          const b = button('', '', () => { tool = 'build'; piece = k; drawTools() }, { 'aria-pressed': String(tool === 'build' && piece === k) })
+          const b = button('', '', () => { tool = 'build'; piece = k; surface.goHome(); drawTools() }, { 'aria-pressed': String(tool === 'build' && piece === k) })
           if (c) { const i = el('i'); i.style.background = c; b.append(i) }
           b.append({ ink: 'Dark' }[k] ?? k[0].toUpperCase() + k.slice(1))
           return b
         }), button('Remove', '', set('remove'), { 'aria-pressed': String(tool === 'remove') })),
-    ...(tool === 'look' ? [] : [el('p', { className: 'small', textContent: tool === 'remove' ? 'Tap a piece to take it away.' : 'Tap the ground, or tap a block to stack on it.' })]),
+    ...(tool === 'look' ? (found.length ? [el('div', { className: 'finds' }, found.map((f) => el('p', {}, badge(f.real), ` ${f.name}. ${f.fact}`)))] : [])
+      : [el('p', { className: 'small', textContent: tool === 'remove' ? 'Tap a piece to take it away.' : 'Tap the ground near your ship, or tap a block to stack on it.' })]),
   )
+}
+
+function scan() {
+  const seen = surface.scan()
+  if (!seen) return
+  found = seen.length ? seen : [{ real: true, name: 'Nothing close by', fact: 'Walk further and scan again.' }]
+  link.send({ t: 'event', kind: 'scan' })
+  drawTools()
 }
 
 // ---- Life Lab ---------------------------------------------------------------------------
@@ -365,7 +402,7 @@ canvas.addEventListener('pointerup', (e) => {
   } else if (view === 'surface' && tool !== 'look') {
     const p = surface.target(...box, tool === 'remove')
     if (p) link.send(tool === 'remove' ? { t: 'unbuild', world: planet.id, x: p.x, y: p.y, z: p.z } : { t: 'build', world: planet.id, kind: piece, ...p })
-  }
+  } else if (view === 'surface') surface.walkTo(...box)
 })
 canvas.addEventListener('pointermove', (e) => { if (view === 'surface' && tool === 'build' && e.pointerType === 'mouse') surface.hover(surface.target(e.clientX, e.clientY, innerWidth, innerHeight, false)) })
 
@@ -382,7 +419,7 @@ function drawLabels(dt) {
       for (const l of LANDMARKS) if (!galaxy.flying() && l.size && galaxy.controls.getDistance() > 5000) labelList.push({ key: l.id, name: l.name, pos: l.pos, go: () => { chosen = { ...l, landmark: true, real: true }; refresh() } })
       if (chosen && !chosen.landmark && !labelList.some((l) => l.key === chosen.id)) labelList.push({ key: chosen.id, name: starName(chosen), pos: chosen.pos, go() {} })
     } else if (view === 'system') labelList = system.labels().map((l) => ({ key: l.id, name: planetName(planets.find((p) => p.id === l.id)), pos: l.pos, lift: l.lift, go: () => choosePlanet(planets.find((p) => p.id === l.id)) }))
-    else if (view === 'surface') labelList = surface.labels().map((l) => ({ key: `c${l.id}`, name: l.name, pos: l.pos, lift: l.lift, go() {} }))
+    else if (view === 'surface') labelList = surface.labels().map((l) => ({ key: l.id, name: l.name, pos: l.pos, lift: l.lift, go() {} }))
     else labelList = []
     const keep = new Set(labelList.map((l) => l.key))
     for (const [k, n] of labelCache) if (!keep.has(k)) { n.remove(); labelCache.delete(k) }

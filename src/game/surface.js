@@ -5,8 +5,8 @@ import { rng, clamp } from '../shared/rng.js'
 import { LIMITS } from '../shared/universe.js'
 import { creatureMesh, animateCreature, isSharedGeometry } from './creature.js'
 import { planetPalette } from './system.js'
+import { worldLook, skyDome, skyPlanet, scatter, shipMesh, explorerMesh, droneMesh } from './look.js'
 
-const SKY = { mars: '#d9a47c', venus: '#dba448', gas: '#e2bd8c', icegiant: '#7cc4d8', lava: '#4a1c1a', desert: '#e8bd86', ice: '#a5c8dc', rock: '#17131f' }
 const COLOURS = { red: '#ff5a36', yellow: '#ffc933', teal: '#16a394', white: '#f7f4f0', ink: '#3b3047' }
 
 function noise2(seed) {
@@ -57,72 +57,129 @@ function free(o) {
   o.removeFromParent()
 }
 
-export function createSurface(canvas, planet, sunColour) {
-  const env = environment(planet), palette = planetPalette(planet), hill = noise2(`land:${planet.id}`), r = rng(`rocks:${planet.id}`)
-  const cloudy = planet.type === 'gas' || planet.type === 'icegiant'
-  const skyColour = new THREE.Color(planet.id === 'sol:Earth' ? '#7cc3ee' : planet.type === 'temperate' ? ['#8fd0e6', '#c7b6e6', '#f0c9a4'][Math.floor(r() * 3)] : SKY[planet.type])
-  const ground = new THREE.Color(planet.type === 'temperate' ? palette[1] : planet.type === 'lava' ? '#4b2f2c' : palette[planet.type === 'ice' ? 1 : 0])
-  const scene = new THREE.Scene()
-  scene.background = skyColour
-  scene.fog = new THREE.Fog(skyColour, 45, 125)
-  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400)
-  camera.position.set(9, 7, 15)
-  const controls = new OrbitControls(camera, canvas)
-  Object.assign(controls, { enableDamping: true, minDistance: 4, maxDistance: 42, maxPolarAngle: 1.5, screenSpacePanning: false })
-  controls.target.set(0, 1, 0)
+const SUN = new THREE.Vector3(-0.4, 0.28, -0.87).normalize()
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+const smooth = (v) => { v = clamp(v); return v * v * (3 - 2 * v) }
+const HOME = { x: 2, z: 5 }, REACH = 330
 
-  scene.add(new THREE.HemisphereLight(skyColour.clone().lerp(new THREE.Color('#fff'), 0.5), ground, 1.5))
-  const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(...sunColour).lerp(new THREE.Color('#fff'), 0.55), 2.6)
-  sun.position.set(18, 26, 12)
+// A whole landscape to walk across. The middle is kept flat for building; hills, lakes and
+// mountains lie beyond. siblings are the other planets of this star, shown in the sky.
+export function createSurface(canvas, planet, sunColour, siblings = []) {
+  const env = environment(planet), palette = planetPalette(planet), look = worldLook(planet, palette), hill = noise2(`land:${planet.id}`)
+  const cloudy = planet.type === 'gas' || planet.type === 'icegiant'
+  const sea = cloudy || !look.water ? null : planet.type === 'lava' ? 'lava' : planet.type === 'ice' ? 'ice' : !env.dome && env.water > 0.3 ? 'water' : null
+  const waterLevel = sea ? -1.2 : -99, reach = cloudy ? 18 : REACH
+  const sunTint = new THREE.Color().setRGB(...sunColour).lerp(new THREE.Color('#fff'), 0.5)
+  const scene = new THREE.Scene()
+  scene.fog = look.stars === 1 ? null : new THREE.Fog(look.horizon, 50, 430)
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 2400)
+  camera.position.set(HOME.x + 9, 4.2, HOME.z + 13)
+  const controls = new OrbitControls(camera, canvas)
+  Object.assign(controls, { enableDamping: true, enablePan: false, minDistance: 3, maxDistance: 60, maxPolarAngle: 1.58 })
+  controls.target.set(HOME.x, 1.2, HOME.z)
+
+  scene.add(new THREE.HemisphereLight(look.horizon.clone().lerp(new THREE.Color('#fff'), 0.4), look.ground, look.stars === 1 ? 0.9 : 1.5))
+  const sun = new THREE.DirectionalLight(sunTint, 2.7)
   sun.castShadow = true
   sun.shadow.mapSize.set(2048, 2048)
-  Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, far: 80 })
-  sun.shadow.normalBias = 0.04
-  scene.add(sun)
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(clamp(9 / Math.sqrt(planet.a), 2.5, 16), 32, 20), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(...sunColour).lerp(new THREE.Color('#fff'), 0.4), fog: false }))
-  ball.position.set(-70, 62, -190)
-  scene.add(ball)
+  Object.assign(sun.shadow.camera, { left: -34, right: 34, top: 34, bottom: -34, far: 220 })
+  sun.shadow.normalBias = 0.05
+  scene.add(sun, sun.target)
 
-  const wet = !env.dome && env.water > 0.3 && planet.type !== 'ice'
-  const height = (x, z) => {
-    const d = Math.hypot(x, z), k = clamp((d - 20) / 16)
-    return cloudy ? (k > 0 ? -3 : 0) : k * k * (hill(x, z) * 7 + (wet ? -1.2 : 3) + clamp((d - 55) / 40) * 9)
+  // The sky travels with the camera, so it always looks far away.
+  const sky = new THREE.Group()
+  sky.add(skyDome(look, SUN, sunTint))
+  if (!look.real) {
+    const mine = siblings.findIndex((p) => p.id === planet.id)
+    const near = siblings.map((p, i) => [p, Math.abs(i - mine)]).filter(([p]) => p.id !== planet.id).sort((a, b) => a[1] - b[1]).slice(0, 2)
+    near.forEach(([p], i) => {
+      const radius = (i ? 60 : 150) * clamp(p.radius ** 0.3, 0.7, 1.8)
+      const ball = skyPlanet(planetPalette(p), p.type === 'gas' || p.type === 'icegiant', look, SUN, radius)
+      ball.position.copy(i ? new THREE.Vector3(0.1, 0.3, -1) : new THREE.Vector3(-0.7, 0.2, -0.68)).normalize().multiplyScalar(1250)
+      if (p.rings) {
+        const ring = new THREE.Mesh(new THREE.RingGeometry(radius * 1.3, radius * 2.1, 72), new THREE.MeshBasicMaterial({ color: new THREE.Color(planetPalette(p)[1]).lerp(look.horizon, 0.4), side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false, fog: false }))
+        ring.rotation.set(-1.15, 0.25, 0)
+        ball.add(ring)
+      }
+      sky.add(ball)
+    })
   }
-  const land = new THREE.PlaneGeometry(230, 230, 130, 130).rotateX(-Math.PI / 2)
-  const lp = land.attributes.position, col = new Float32Array(lp.count * 3), c = new THREE.Color()
+  scene.add(sky)
+
+  const cloud = (x, z) => -7 + hill(x * 0.3, z * 0.3) * 3.5
+  const height = (x, z) => {
+    if (cloudy) return 0
+    const d = Math.hypot(x, z)
+    return smooth((d - 20) / 24) * (hill(x * 0.3, z * 0.3) * 15 + hill(x, z) * 3 + (sea ? -1.5 : 3.5) + smooth((d - 190) / 170) * 46)
+  }
+  const ground = (x, z) => Math.max(height(x, z), waterLevel - 0.45)
+  // Small squares near home, bigger ones far away.
+  const land = new THREE.PlaneGeometry(2, 2, 190, 190).rotateX(-Math.PI / 2)
+  const lp = land.attributes.position, col = new Float32Array(lp.count * 3), c = new THREE.Color(), snow = new THREE.Color('#ffffff')
+  const spread = (v) => Math.sign(v) * Math.abs(v) ** 1.5 * 400
   for (let i = 0; i < lp.count; i++) {
-    const x = lp.getX(i), z = lp.getZ(i), y = height(x, z)
-    lp.setY(i, y)
-    c.copy(ground).offsetHSL(0, 0, hill(x * 5, z * 5) * 0.035 + clamp(y / 14) * 0.13).toArray(col, i * 3)
+    const x = spread(lp.getX(i)), z = spread(lp.getZ(i)), y = cloudy ? cloud(x, z) : height(x, z)
+    lp.setXYZ(i, x, y, z)
+    c.copy(look.ground).lerp(look.patch, smooth(hill(x * 0.12 + 40, z * 0.12 - 17) * 1.5 + 0.5))
+    if (sea) c.lerp(look.shore, smooth((waterLevel + 1 - y) / 0.9))
+    c.lerp(look.high, smooth((y - 13) / 10))
+    if (planet.temp < 300 && !cloudy) c.lerp(snow, smooth((y - 34) / 8) * 0.85)
+    c.offsetHSL(0, 0, hill(x * 5, z * 5) * 0.03).toArray(col, i * 3)
   }
   land.setAttribute('color', new THREE.BufferAttribute(col, 3))
   land.computeVertexNormals()
   const floor = new THREE.Mesh(land, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: !cloudy }))
   floor.receiveShadow = true
   scene.add(floor)
+  let finds = []
   if (cloudy) {
-    // Giants have no ground, so explorers get a floating platform.
-    floor.position.y = -6
+    // Giants have no ground, so explorers get a floating platform above the clouds.
     const deck = new THREE.Mesh(new THREE.CylinderGeometry(21, 17, 1.6, 56), new THREE.MeshStandardMaterial({ color: '#f2ede6', roughness: 0.7 }))
     deck.position.y = -0.8; deck.receiveShadow = true
     const rim = new THREE.Mesh(new THREE.TorusGeometry(21, 0.35, 12, 72).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#ff5a36', roughness: 0.5 }))
     scene.add(deck, rim)
   } else {
-    if (wet || planet.type === 'lava') {
-      const sea = new THREE.Mesh(new THREE.CircleGeometry(150, 48).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial(planet.type === 'lava' ? { color: '#ff6a1f', emissive: '#ff4a10', emissiveIntensity: 0.8 } : { color: palette[0], roughness: 0.12, metalness: 0.1 }))
-      sea.position.y = -0.55
-      scene.add(sea)
+    if (sea) {
+      const water = new THREE.Mesh(new THREE.CircleGeometry(560, 64).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial(sea === 'lava' ? { color: '#ff6a1f', emissive: '#ff4a10', emissiveIntensity: 0.9 }
+        : sea === 'ice' ? { color: look.water, roughness: 0.2 } : { color: look.water, roughness: 0.12, metalness: 0.1, transparent: true, opacity: 0.88 }))
+      water.position.y = waterLevel
+      water.receiveShadow = true
+      scene.add(water)
     }
-    const rocks = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: ground.clone().offsetHSL(0, -0.08, -0.1), flatShading: true, roughness: 1 }), 130)
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion()
-    for (let i = 0; i < 130; i++) {
-      const a = r() * 6.2832, d = 22 + r() * 60, s = 0.3 + r() ** 3 * 3.2, x = Math.cos(a) * d, z = Math.sin(a) * d
-      q.setFromEuler(new THREE.Euler(r() * 3, r() * 3, r() * 3))
-      rocks.setMatrixAt(i, m.compose(new THREE.Vector3(x, height(x, z) + s * 0.2, z), q, new THREE.Vector3(s, s * 0.8, s)))
-    }
-    rocks.castShadow = true
-    scene.add(rocks)
+    const grown = scatter(planet, look, height, waterLevel)
+    finds = grown.finds
+    scene.add(grown.group)
   }
+
+  // Dust or pollen drifting in the air, wherever there is air.
+  let motes = null
+  if (look.stars < 1) {
+    const r = rng(7), p = new Float32Array(260 * 3)
+    for (let i = 0; i < p.length; i++) p[i] = (r() - 0.5) * 60
+    motes = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(p, 3)), new THREE.PointsMaterial({ color: look.horizon.clone().lerp(new THREE.Color('#fff'), 0.6), size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0.55, depthWrite: false }))
+    motes.frustumCulled = false
+    scene.add(motes)
+  }
+
+  const ship = shipMesh(), explorer = explorerMesh(), drone = droneMesh()
+  ship.position.set(-10, 0, -16)
+  ship.rotation.y = 0.6
+  explorer.position.set(HOME.x, 0, HOME.z)
+  drone.position.set(HOME.x + 0.8, 1.9, HOME.z)
+  scene.add(ship, explorer, drone)
+  let landing = calm ? 1 : 0, goal = null, heading = 0, stride = 0
+  const pulse = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.MeshBasicMaterial({ color: '#9ff6ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }))
+  pulse.visible = false
+  scene.add(pulse)
+  let scanAge = 9, marks = []
+
+  const keys = new Set()
+  const typing = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) || document.querySelector('dialog[open]')
+  const onKey = (e) => { if (e.type === 'keyup' || typing()) keys.delete(e.code); else if (/^(Arrow|Key[WASD]$)/.test(e.code)) { keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault() } }
+  const onBlur = () => keys.clear()
+  addEventListener('keydown', onKey)
+  addEventListener('keyup', onKey)
+  addEventListener('blur', onBlur)
 
   const ghost = new THREE.Mesh(new THREE.BoxGeometry(1.02, 1.02, 1.02), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35, depthWrite: false }))
   ghost.visible = false
@@ -130,10 +187,11 @@ export function createSurface(canvas, planet, sunColour) {
 
   const blocks = new Map(), animals = new Map()
   const key = (b) => `${b.x},${b.y},${b.z}`
-  const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hitPoint = new THREE.Vector3()
+  const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hitPoint = new THREE.Vector3(), step = new THREE.Vector3(), side = new THREE.Vector3()
+  const point = (x, y, w, h) => ray.setFromCamera(new THREE.Vector2(x / w * 2 - 1, 1 - y / h * 2), camera)
 
   function aim(x, y, w, h) {
-    ray.setFromCamera(new THREE.Vector2(x / w * 2 - 1, 1 - y / h * 2), camera)
+    point(x, y, w, h)
     const hit = ray.intersectObjects([...blocks.values()].map((b) => b.group), true)[0]
     if (hit) {
       let o = hit.object
@@ -141,6 +199,11 @@ export function createSurface(canvas, planet, sunColour) {
       return { block: o.userData.block, normal: hit.face.normal.clone().transformDirection(hit.object.matrixWorld) }
     }
     return ray.ray.intersectPlane(plane, hitPoint) ? { ground: hitPoint } : null
+  }
+  function follow() {
+    step.set(explorer.position.x, explorer.position.y + 1.2, explorer.position.z).sub(controls.target)
+    controls.target.add(step)
+    camera.position.add(step)
   }
 
   return {
@@ -180,27 +243,115 @@ export function createSurface(canvas, planet, sunColour) {
       return Math.abs(p.x) <= LIMITS.span && Math.abs(p.z) <= LIMITS.span && p.y >= 0 && p.y <= LIMITS.height ? p : null
     },
     hover(p) { ghost.visible = !!p; if (p) ghost.position.set(p.x, p.y + 0.5, p.z) },
+    // Sends the explorer walking to the tapped spot.
+    walkTo(x, y, w, h) {
+      if (landing < 1) return false
+      point(x, y, w, h)
+      const hit = cloudy ? (ray.ray.intersectPlane(plane, hitPoint) && hitPoint) : ray.intersectObject(floor)[0]?.point
+      if (!hit) return false
+      const d = Math.hypot(hit.x, hit.z), k = d > reach ? reach / d : 1
+      goal = { x: hit.x * k, z: hit.z * k }
+      return true
+    },
+    // Building happens at home, so the explorer comes back to the ship for it.
+    goHome() {
+      goal = null
+      if (Math.hypot(explorer.position.x, explorer.position.z) < 24) return
+      explorer.position.set(HOME.x, 0, HOME.z)
+      drone.position.set(HOME.x + 0.8, 1.9, HOME.z)
+      follow()
+    },
+    // A scanner pulse. Returns up to four different things close by, or null while one is running.
+    scan() {
+      if (scanAge < 1.8 || landing < 1) return null
+      scanAge = 0
+      pulse.position.copy(explorer.position)
+      const p = explorer.position, seen = new Set()
+      marks = finds.map((f) => [f, Math.hypot(f.x - p.x, f.z - p.z)]).filter((f) => f[1] < 90).sort((a, b) => a[1] - b[1])
+        .filter(([f]) => !seen.has(f.name) && seen.add(f.name)).slice(0, 4).map(([f]) => ({ ...f, pos: new THREE.Vector3(f.x, f.y, f.z) }))
+      return marks.map(({ name, fact, real, kind }) => ({ name, fact, real, kind }))
+    },
     update(dt, time) {
+      if (landing < 1) {
+        landing = Math.min(1, landing + dt / 3.2)
+        const k = 1 - landing
+        ship.position.set(-10 - k * k * 25, k * k * 85, -16 - k * k * 70)
+        ship.rotation.x = -k * 0.25
+      }
+      const flame = ship.userData.flame
+      flame.visible = landing < 1
+      flame.scale.setScalar(0.8 + Math.sin(time * 40) * 0.15)
+      explorer.visible = drone.visible = landing === 1
+
+      const p = explorer.position
+      let mx = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
+      let mz = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0)
+      let moving = false
+      if (landing === 1 && (mx || mz)) {
+        goal = null
+        camera.getWorldDirection(step).setY(0).normalize()
+        side.set(-step.z, 0, step.x)
+        step.multiplyScalar(mz).addScaledVector(side, mx).normalize()
+        moving = true
+      } else if (goal) {
+        step.set(goal.x - p.x, 0, goal.z - p.z)
+        if (step.length() < 0.35) goal = null; else { step.normalize(); moving = true }
+      }
+      if (moving) {
+        const nx = p.x + step.x * dt * 7, nz = p.z + step.z * dt * 7, d = Math.hypot(nx, nz), k = d > reach ? reach / d : 1
+        p.x = nx * k; p.z = nz * k
+        heading = Math.atan2(step.x, step.z)
+        stride += dt * 11
+      }
+      p.y = ground(p.x, p.z)
+      explorer.rotation.y += Math.atan2(Math.sin(heading - explorer.rotation.y), Math.cos(heading - explorer.rotation.y)) * Math.min(1, dt * 9)
+      explorer.userData.legs.forEach((l, i) => { l.rotation.x = moving ? Math.sin(stride + i * Math.PI) * 0.7 : 0 })
+      side.set(Math.cos(explorer.rotation.y) * 0.8, 1.95 + Math.sin(time * 2.2) * 0.12, -Math.sin(explorer.rotation.y) * 0.8).add(p)
+      drone.position.lerp(side, Math.min(1, dt * 4))
+      drone.rotation.y = explorer.rotation.y
+      follow()
+
       for (const a of animals.values()) {
-        const p = a.mesh.position
+        const q = a.mesh.position
         if (a.goal) {
-          const dx = a.goal.x - p.x, dz = a.goal.z - p.z, d = Math.hypot(dx, dz)
-          const step = dt * 1.3
-          const nx = p.x + dx / d * step, nz = p.z + dz / d * step
+          const dx = a.goal.x - q.x, dz = a.goal.z - q.z, d = Math.hypot(dx, dz)
+          const nx = q.x + dx / d * dt * 1.3, nz = q.z + dz / d * dt * 1.3
           if (d < 0.2 || blocks.has(`${Math.round(nx)},0,${Math.round(nz)}`)) { a.goal = null; a.wait = 1 + Math.random() * 4 } else {
-            p.x = nx; p.z = nz
+            q.x = nx; q.z = nz
             const want = Math.atan2(dx, dz), diff = Math.atan2(Math.sin(want - a.mesh.rotation.y), Math.cos(want - a.mesh.rotation.y))
             a.mesh.rotation.y += diff * Math.min(1, dt * 5)
           }
         } else if ((a.wait -= dt) < 0) { const t = Math.random() * 6.28, d = Math.random() * 13; a.goal = { x: Math.cos(t) * d, z: Math.sin(t) * d } }
         animateCreature(a.mesh, time + a.c.id, !!a.goal)
       }
-      controls.target.set(clamp(controls.target.x, -14, 14), clamp(controls.target.y, 0.5, 10), clamp(controls.target.z, -14, 14))
+
+      scanAge += dt
+      pulse.visible = scanAge < 1.8
+      if (pulse.visible) { pulse.scale.setScalar(1 + scanAge * 50); pulse.material.opacity = 0.22 * (1 - scanAge / 1.8) }
+      if (scanAge > 10) marks = []
+
       controls.update(dt)
-      if (camera.position.y < 0.6) camera.position.y = 0.6
+      const low = (cloudy ? 0 : ground(camera.position.x, camera.position.z)) + 0.7
+      if (camera.position.y < low) camera.position.y = low
+      sun.position.copy(controls.target).addScaledVector(SUN, 90)
+      sun.target.position.copy(controls.target)
+      sky.position.copy(camera.position)
+      if (motes) {
+        const a = motes.geometry.attributes.position
+        for (let i = 0; i < a.count; i++) {
+          a.setY(i, a.getY(i) + dt * (0.25 + (i % 5) * 0.08))
+          for (let k = 0; k < 3; k++) { const v = a.getComponent(i, k) - camera.position.getComponent(k); if (Math.abs(v) > 30) a.setComponent(i, k, camera.position.getComponent(k) - Math.sign(v) * 30) }
+        }
+        a.needsUpdate = true
+      }
     },
-    labels: () => [...animals.values()].map((a) => ({ name: a.c.name, id: a.c.id, pos: a.mesh.position, lift: a.mesh.userData.height })),
-    dispose() { controls.dispose(); while (scene.children.length) free(scene.children[0]) },
+    labels: () => [...[...animals.values()].map((a) => ({ name: a.c.name, id: `c${a.c.id}`, pos: a.mesh.position, lift: a.mesh.userData.height })),
+      ...(scanAge > 0.6 ? marks.map((f, i) => ({ name: f.name, id: `s${i}${f.name}`, pos: f.pos, lift: f.lift })) : [])],
+    dispose() {
+      removeEventListener('keydown', onKey); removeEventListener('keyup', onKey); removeEventListener('blur', onBlur)
+      controls.dispose()
+      while (scene.children.length) free(scene.children[0])
+    },
   }
 }
 
