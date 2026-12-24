@@ -136,8 +136,9 @@ export class Universe {
     return [this.nova({ say: 'I am getting sleepy. Shall we save our adventure and rest?', mood: 'sleepy' })]
   }
 
-  nova({ say, mood, quiz = null, right }) {
+  // Always carries the open quiz, so other events do not take its answer buttons away.
+  nova({ say, mood, right }) {
     this.state.brain.mood = mood
-    return { t: 'nova', say, mood, quiz, right, nova: novaView(this.state.brain) }
+    return { t: 'nova', say, mood, quiz: this.state.brain.quiz, right, nova: novaView(this.state.brain) }
   }
 }

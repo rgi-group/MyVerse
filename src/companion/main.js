@@ -24,7 +24,12 @@ const link = connect((m) => {
 })
 
 function showQuiz(q) {
-  $('quiz').replaceChildren(...(q?.options ?? []).map((o) => {
+  const ask = []
+  if (q && !$('say').textContent.includes(q.q)) {
+    ask.push(document.createElement('p'))
+    ask[0].textContent = q.q
+  }
+  $('quiz').replaceChildren(...ask, ...(q?.options ?? []).map((o) => {
     const b = document.createElement('button')
     b.textContent = o
     b.onclick = () => link.send({ t: 'answer', choice: o })

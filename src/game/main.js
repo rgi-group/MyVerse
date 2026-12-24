@@ -33,7 +33,8 @@ let touched = false
 
 // ---- Nova -------------------------------------------------------------------------------
 function showQuiz(quiz) {
-  $('quiz').replaceChildren(...(quiz?.options ?? []).map((o) => button(o, '', () => link.send({ t: 'answer', choice: o }))))
+  const ask = quiz && !$('say').textContent.includes(quiz.q) ? [el('p', { textContent: quiz.q })] : []
+  $('quiz').replaceChildren(...ask, ...(quiz?.options ?? []).map((o) => button(o, '', () => link.send({ t: 'answer', choice: o }))))
 }
 function showNova(n, say) {
   drawFace($('face'), n.mood)

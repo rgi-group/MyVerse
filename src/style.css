@@ -42,6 +42,7 @@ header button { pointer-events: auto; flex: none }
 @keyframes blink { 0%, 95%, 100% { transform: scaleY(1) } 97.5% { transform: scaleY(.08) } }
 #talk { flex: 1; background: #fff; border-radius: 20px 20px 20px 6px; padding: 10px 14px; pointer-events: auto; display: grid; gap: 6px }
 #talk .row:empty { display: none }
+#quiz p { flex-basis: 100% }
 #mission { font-size: 14px; color: #5d5268; border-top: 2px solid var(--line); padding-top: 5px }
 #mission b { color: var(--deep) }
 
