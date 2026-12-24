@@ -165,6 +165,16 @@ test('camera-only play counts towards the limit, without earning anything', () =
   assert.equal(u.state.brain.xp, 0)
 })
 
+test('time away from the game does not count as play', () => {
+  const u = new Universe(), t = new Date(2026, 0, 5, 12).getTime()
+  u.handle({ t: 'active' }, t)
+  u.handle({ t: 'active' }, t + 30e3)
+  u.handle({ t: 'active' }, t + 630e3) // back after ten minutes
+  assert.equal(u.state.play.ms, 30e3)
+  u.handle({ t: 'active' }, t + 660e3)
+  assert.equal(u.state.play.ms, 60e3)
+})
+
 test('the Mars mission needs a landing', () => {
   const b = newBrain()
   observe(b, { kind: 'visitPlanet', name: 'Mars', tags: ['planet', 'Mars'] })

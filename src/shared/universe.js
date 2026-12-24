@@ -132,7 +132,9 @@ export class Universe {
   tick(now) {
     const { play, settings, brain } = this.state
     if (play.day !== dayOf(now)) Object.assign(play, { day: dayOf(now), ms: 0, last: now, told: false })
-    play.ms += Math.min(Math.max(0, now - play.last), 60e3)
+    // The game reports in every 30 seconds while someone plays, so a longer gap was a break.
+    const gap = now - play.last
+    if (gap > 0 && gap <= 60e3) play.ms += gap
     play.last = now
     if (!settings.playMinutes || play.told || play.ms < settings.playMinutes * 60e3) return []
     play.told = true
