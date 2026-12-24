@@ -54,6 +54,8 @@ ls /dev/serial/by-id/          # find the Nano
 NOVA_SERIAL=/dev/serial/by-id/<name> NOVA_SPEECH=1 npm start
 ```
 
+Open the game by the Pi's IP address or its own name, such as `raspberrypi.local`. If your router gives it a different name, also set `MYVERSE_HOST=<that name>`. Other names are refused, so that a website cannot pose as the Pi.
+
 To start on power-up, save this as `/etc/systemd/system/myverse.service`, changing the user and paths, then run `sudo systemctl enable --now myverse`:
 
 ```ini

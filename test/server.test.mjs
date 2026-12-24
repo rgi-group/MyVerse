@@ -44,7 +44,8 @@ test('other websites cannot connect', async () => {
   // DNS rebinding: a hostile name pointed at this machine, so Origin and Host agree.
   await refused(connect(app.port, 'http://evil.example', 'evil.example'))
   await refused(connect(app.port, `http://${os.hostname()}.evil.example`, `${os.hostname()}.evil.example`))
-  for (const h of ['192.168.1.20:8080', '[::1]:8080', `${os.hostname()}.local:8080`]) {
+  const own = os.hostname().toLowerCase().split('.')[0]
+  for (const h of ['192.168.1.20:8080', '[::1]:8080', `${own}.local:8080`]) {
     const ws = connect(app.port, `http://${h}`, h)
     await ws.until((m) => m.t === 'state')
   }
