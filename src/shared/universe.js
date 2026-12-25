@@ -8,7 +8,7 @@ export const LIMITS = { creatures: 12, blocks: 500, worlds: 500, names: 5000, sp
 export const BLOCKS = ['red', 'yellow', 'teal', 'white', 'ink', 'glass', 'dome', 'telescope', 'rocket', 'tree', 'lamp']
 const TAGS = new Set(['sun', 'star', 'planet', 'redStar', 'blueStar', 'giantStar', 'exoplanet', 'imagined', 'galaxyCentre', 'farGalaxy',
   'Mercury', 'Venus', 'Earth', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune',
-  'gas', 'icegiant', 'lava', 'desert', 'temperate', 'ice', 'rock', 'mars', 'venus'])
+  'gas', 'icegiant', 'lava', 'desert', 'temperate', 'ice', 'rock', 'mars', 'venus', 'titan', 'Moon', 'Io', 'Europa', 'Titan'])
 const CLIENT_EVENTS = new Set(['visitStar', 'visitPlanet', 'land', 'gene', 'evolve', 'jump'])
 // Every world hides this many glow gems, and has these kinds of things for the scanner to find.
 export const GEMS = 6
@@ -21,7 +21,7 @@ const dayOf = (now) => { const d = new Date(now); return `${d.getFullYear()}-${d
 
 export const newState = () => ({
   version: 1, brain: newBrain(), names: {}, worlds: {}, nextId: 1,
-  settings: { nickname: 'Explorer', voice: true, motion: true, playMinutes: 0 },
+  settings: { nickname: 'Explorer', voice: true, sound: true, motion: true, playMinutes: 0 },
   play: { day: '', ms: 0, last: 0, told: false },
 })
 
@@ -125,6 +125,7 @@ export class Universe {
       case 'settings':
         if ('nickname' in msg) settings.nickname = cleanText(msg.nickname, 16) || 'Explorer'
         if (typeof msg.voice === 'boolean') settings.voice = msg.voice
+        if (typeof msg.sound === 'boolean') settings.sound = msg.sound
         if (typeof msg.motion === 'boolean') settings.motion = msg.motion
         if (Number.isFinite(msg.playMinutes)) settings.playMinutes = Math.min(240, Math.max(0, Math.round(msg.playMinutes)))
         return [{ t: 'settings', settings }]
@@ -133,7 +134,7 @@ export class Universe {
       case 'reset':
         // Erases the adventure. What the grown-up switched off stays off.
         this.state = newState()
-        Object.assign(this.state.settings, { voice: settings.voice, motion: settings.motion, playMinutes: settings.playMinutes })
+        Object.assign(this.state.settings, { voice: settings.voice, sound: settings.sound, motion: settings.motion, playMinutes: settings.playMinutes })
         return [this.snapshot()]
       default:
         return []

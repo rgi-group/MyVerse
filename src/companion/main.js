@@ -59,6 +59,7 @@ function showSettings(s) {
   settings = s
   if (document.activeElement !== $('nickname')) $('nickname').value = s.nickname
   $('voice').checked = s.voice
+  $('sound').checked = s.sound
   if (!s.voice) speak('')
   $('motion').checked = s.motion
   $('playMinutes').value = String(s.playMinutes)
@@ -74,6 +75,7 @@ $('unlock').onsubmit = (e) => {
   $('settings').hidden = false
 }
 $('nickname').onchange = (e) => link.send({ t: 'settings', nickname: e.target.value })
+$('sound').onchange = (e) => link.send({ t: 'settings', sound: e.target.checked })
 $('voice').onchange = (e) => { if (!e.target.checked) speak(''); link.send({ t: 'settings', voice: e.target.checked }) }
 $('motion').onchange = (e) => link.send({ t: 'settings', motion: e.target.checked })
 $('playMinutes').onchange = (e) => link.send({ t: 'settings', playMinutes: Number(e.target.value) })

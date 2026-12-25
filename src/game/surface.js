@@ -69,7 +69,7 @@ const HOME = { x: 2, z: 5 }, REACH = 330
 export function createSurface(canvas, planet, sunColour, siblings = [], hooks = {}) {
   const env = environment(planet), palette = planetPalette(planet), look = worldLook(planet, palette), hill = noise2(`land:${planet.id}`)
   const cloudy = planet.type === 'gas' || planet.type === 'icegiant'
-  const sea = cloudy || !look.water ? null : planet.type === 'lava' ? 'lava' : planet.type === 'ice' ? 'ice' : !env.dome && env.water > 0.3 ? 'water' : null
+  const sea = cloudy || !look.water ? null : planet.type === 'lava' ? 'lava' : planet.type === 'ice' ? 'ice' : planet.type === 'titan' ? 'water' : !env.dome && env.water > 0.3 ? 'water' : null
   const waterLevel = sea ? -1.2 : -99, reach = cloudy ? 18 : REACH
   const sunTint = new THREE.Color().setRGB(...sunColour).lerp(new THREE.Color('#fff'), 0.5)
   const scene = new THREE.Scene()
@@ -91,12 +91,14 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
   // The sky travels with the camera, so it always looks far away.
   const sky = new THREE.Group()
   sky.add(skyDome(look, SUN, sunTint))
-  if (!look.real) {
+  // A moon has its planet hanging in the sky.
+  const parent = planet.moonOf && siblings.find((p) => p.name === planet.moonOf)
+  if (!look.real || parent) {
     const mine = siblings.findIndex((p) => p.id === planet.id)
-    const near = siblings.map((p, i) => [p, Math.abs(i - mine)]).filter(([p]) => p.id !== planet.id).sort((a, b) => a[1] - b[1]).slice(0, 2)
+    const near = parent ? [[parent]] : siblings.map((p, i) => [p, Math.abs(i - mine)]).filter(([p]) => p.id !== planet.id).sort((a, b) => a[1] - b[1]).slice(0, 2)
     near.forEach(([p], i) => {
       const radius = (i ? 60 : 150) * clamp(p.radius ** 0.3, 0.7, 1.8)
-      const ball = skyPlanet(planetPalette(p), p.type === 'gas' || p.type === 'icegiant', look, SUN, radius)
+      const ball = skyPlanet(p.id === 'sol:Earth' ? ['#1f6fa8', '#4f9d4e', '#e9e2c4'] : planetPalette(p), p.type === 'gas' || p.type === 'icegiant', look, SUN, radius)
       ball.position.copy(i ? new THREE.Vector3(0.1, 0.3, -1) : new THREE.Vector3(-0.7, 0.2, -0.68)).normalize().multiplyScalar(1250)
       if (p.rings) {
         const ring = new THREE.Mesh(new THREE.RingGeometry(radius * 1.3, radius * 2.1, 72), new THREE.MeshBasicMaterial({ color: new THREE.Color(planetPalette(p)[1]).lerp(look.horizon, 0.4), side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false, fog: false }))
@@ -125,7 +127,7 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
     c.copy(look.ground).lerp(look.patch, smooth(hill(x * 0.12 + 40, z * 0.12 - 17) * 1.5 + 0.5))
     if (sea) c.lerp(look.shore, smooth((waterLevel + 1 - y) / 0.9))
     c.lerp(look.high, smooth((y - 13) / 10))
-    if (planet.temp < 300 && !cloudy) c.lerp(snow, smooth((y - 34) / 8) * 0.85)
+    if (planet.temp < 300 && !cloudy && look.stars < 1) c.lerp(snow, smooth((y - 34) / 8) * 0.85)
     c.offsetHSL(0, 0, hill(x * 5, z * 5) * 0.03).toArray(col, i * 3)
   }
   land.setAttribute('color', new THREE.BufferAttribute(col, 3))

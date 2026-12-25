@@ -8,7 +8,7 @@ const PALETTE = {
   icegiant: [['#4fb3c4', '#b8eef0', '#2c7f9e'], ['#5b7fe0', '#a9c1ff', '#3551a8']],
   lava: [['#2a1716', '#ff6a1f', '#ffd25a']], desert: [['#c77d45', '#eabf85', '#8b4d2c'], ['#b8925a', '#ecd9a8', '#7c5a35']],
   temperate: [['#1f6fa8', '#4f9d4e', '#e9e2c4'], ['#157f86', '#8f6bb0', '#f0e6d2'], ['#2458a0', '#c98b3d', '#f3ead4']],
-  ice: [['#a9d3e6', '#f3fbff', '#6b9cba']], rock: [['#8a7f78', '#b9aea4', '#57504c']], mars: [['#b4532c', '#de8f5c', '#7a331d']], venus: [['#d8b26a', '#f4e0ac', '#a9793b']],
+  ice: [['#a9d3e6', '#f3fbff', '#6b9cba']], rock: [['#8a7f78', '#b9aea4', '#57504c']], mars: [['#b4532c', '#de8f5c', '#7a331d']], titan: [['#c98a2c', '#e0a84a', '#8a5a1c']], venus: [['#d8b26a', '#f4e0ac', '#a9793b']],
 }
 export function planetPalette(p) {
   const list = PALETTE[p.type]

@@ -20,6 +20,7 @@ export function logbook(nova, worlds = {}, names = {}) {
     badges: [
       badge('First steps', 'Land on a planet', did('land')),
       badge('Home planet', 'Land on Earth', did('land:Earth')),
+      badge('Moon walker', 'Land on the Moon', did('land:Moon')),
       badge('Far traveller', 'Visit a planet of another star', did('exoplanet')),
       badge('Star namer', 'Name a star', named),
       badge('Sharp eyes', 'Scan 8 new kinds of things', found, 8),

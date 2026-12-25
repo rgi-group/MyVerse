@@ -4,6 +4,7 @@ import { createSystem, planetPalette } from './system.js'
 import { worldLook } from './look.js'
 import { quality, watchSpeed, settleQuality } from './quality.js'
 import { GEMS } from '../shared/universe.js'
+import { play, mood, setSound } from './sound.js'
 import { logbook } from '../shared/log.js'
 import { createSurface, createLab } from './surface.js'
 import { starTemp, starKind, tempColour } from './colour.js'
@@ -33,7 +34,7 @@ const state = { names: {}, worlds: {}, settings: { voice: true }, body: false }
 let galaxy, view = 'loading', active = null, system = null, surface = null, lab = null
 let here = null, chosen = null, planet = null, planets = []
 let tool = 'look', piece = 'red', draft = null, soup = new Set(), brood = null, parents = null, release = null, quiz = null
-let touched = false, busy = false, found = [], jumped = false
+let touched = false, busy = false, found = [], jumped = false, snap = null
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 
 // ---- Nova -------------------------------------------------------------------------------
@@ -52,12 +53,14 @@ function showNova(n, say) {
 const link = connect((m) => {
   if (m.t === 'state') {
     Object.assign(state, { names: m.names, worlds: m.worlds, settings: m.settings, nova: m.nova })
+    setSound(m.settings.sound !== false)
     showNova(m.nova, m.quiz ? `Do you remember? ${m.quiz.q}` : m.nova.facts ? `Welcome back, ${m.settings.nickname}! Where shall we go?` : 'Hello! I am Nova. Tap a star and let us fly!')
     showQuiz(m.quiz)
     surface?.sync(world())
     if (parents) parents = []
     if (view !== 'loading' && !galaxy.flying()) refresh()
   } else if (m.t === 'nova') {
+    if (m.nova.missionsDone > (state.nova?.missionsDone ?? Infinity) || m.nova.level > (state.nova?.level ?? Infinity)) play('win')
     state.nova = m.nova
     showNova(m.nova, m.say)
     showQuiz(m.quiz)
@@ -67,8 +70,12 @@ const link = connect((m) => {
     state.names[m.id] = m.name
     if (here?.id === m.id || chosen?.id === m.id) refresh()
   } else if (m.t === 'world') {
+    const was = state.worlds[m.id] ?? { creatures: [], blocks: [] }
     state.worlds[m.id] = m.world
     if (planet?.id !== m.id) return
+    if ((m.world.gems?.length ?? 0) > (was.gems?.length ?? 0)) play('gem')
+    else if (m.world.creatures.length > was.creatures.length) play('life')
+    else if (m.world.blocks.length !== was.blocks.length) play(m.world.blocks.length > was.blocks.length ? 'build' : 'remove')
     surface?.sync(m.world)
     // A creature leaves the lab only once the universe has really taken it in.
     if (view === 'lab' && release && draft?.genome === release.genome && m.world.creatures.some((c) => c.genome === release.genome && !release.before.has(c.id))) {
@@ -77,6 +84,8 @@ const link = connect((m) => {
     } else if (view === 'surface') drawTools()
   } else if (m.t === 'settings') {
     state.settings = m.settings
+    setSound(m.settings.sound !== false)
+    if (m.settings.sound !== false && touched) mood(moodSeed())
     if (!m.settings.voice) speak('')
   } else if (m.t === 'body') state.body = m.connected
   else if (m.t === 'link' && !m.online && !m.local) {
@@ -85,7 +94,7 @@ const link = connect((m) => {
   }
 })
 $('face').onclick = () => link.send({ t: 'touch' })
-addEventListener('pointerdown', () => { touched = true }, { once: true })
+addEventListener('pointerdown', () => { touched = true; mood(moodSeed()) }, { once: true })
 // Looking around changes nothing, but it is still play time.
 let lastActive = 0
 for (const kind of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(kind, () => {
@@ -98,6 +107,8 @@ for (const kind of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventL
 const starName = (s) => state.names[s.id] ?? s.name
 const world = () => state.worlds[planet?.id] ?? { creatures: [], blocks: [] }
 
+// Each place hums its own notes: the galaxy, each star, each world and the lab.
+const moodSeed = () => (view === 'loading' ? null : view === 'galaxy' ? 0 : [...(view === 'system' ? here.id : view === 'lab' ? 'lab' : planet.id)].reduce((n, c) => n + c.charCodeAt(0), 0))
 function setView(next) {
   view = next
   document.body.dataset.view = next
@@ -116,6 +127,7 @@ function setView(next) {
   settleQuality()
   resize()
   refresh()
+  if (touched) mood(moodSeed())
 }
 function refresh() {
   const back = { system: 'Galaxy', surface: 'Orbit', lab: 'Outside' }[view]
@@ -133,7 +145,7 @@ function refresh() {
     title(starName(here), here.real, planetsNote())
     planetCard(chosen)
   } else if (view === 'surface') {
-    title(planetName(planet), planet.real, planet.real ? 'planet, with an imagined landscape' : 'world')
+    title(planetName(planet), planet.real, planet.real ? `${planet.moonOf ? 'moon' : 'planet'}, with an imagined landscape` : 'world')
     if (planet.id === 'sol:Earth') $('sub').replaceChildren(badge(true), ' Home sweet home')
     drawTools()
   } else if (view === 'lab') {
@@ -163,6 +175,7 @@ function fly(s) {
   $('card').hidden = true
   $('title').textContent = `Flying to ${starName(s)}`
   $('sub').textContent = distanceText(s)
+  play('fly')
   galaxy.flyTo(s.pos, s.view ?? 4, () => {
     chosen = s
     link.send({ t: 'event', kind: 'visitStar', name: starName(s), tags: s.tags ?? starTags(s) })
@@ -194,11 +207,13 @@ function enterSystem() {
   setView('system')
   announce(starName(here), planets.length === 1 ? 'One planet' : `${planets.length} planets`)
 }
+// A moon is shown at the planet it goes around.
+const orbitOf = (p) => (p.moonOf ? `sol:${p.moonOf}` : p.id)
 function choosePlanet(p) {
   chosen = p
-  system.focus(p.id)
+  system.focus(orbitOf(p))
   const tags = ['planet']
-  if (p.id.startsWith('sol:')) tags.push(p.name)
+  if (p.id.startsWith('sol:')) tags.push(p.id.slice(4))
   else tags.push(p.real ? 'exoplanet' : 'imagined')
   link.send({ t: 'event', kind: 'visitPlanet', name: planetName(p), tags })
   refresh()
@@ -206,7 +221,7 @@ function choosePlanet(p) {
 function land() {
   const p = chosen
   if (busy) return
-  system.dive(p.id)
+  system.dive(orbitOf(p))
   through(`#${worldLook(p, planetPalette(p)).horizon.getHexString()}`, () => {
     planet = p
     tool = 'look'
@@ -216,11 +231,12 @@ function land() {
     surface.sync(world())
     setView('surface')
     announce(planetName(planet), TYPE_LABEL[planet.type])
-    link.send({ t: 'event', kind: 'land', name: planetName(planet), tags: planet.id.startsWith('sol:') ? [planet.name, planet.type] : [planet.type] })
+    play('land')
+    link.send({ t: 'event', kind: 'land', name: planetName(planet), tags: planet.id.startsWith('sol:') ? [planet.id.slice(4), planet.type] : [planet.type] })
   })
 }
 $('back').onclick = () => {
-  if (view === 'lab') { draft = null; setView('surface') } else if (view === 'surface') through('#0d0a14', () => { chosen = planet; system.focus(planet.id); setView('system') }); else if (!busy) { chosen = here; setView('galaxy') }
+  if (view === 'lab') { draft = null; setView('surface') } else if (view === 'surface') through('#0d0a14', () => { chosen = planet; system.focus(orbitOf(planet)); setView('system') }); else if (!busy) { chosen = here; setView('galaxy') }
 }
 
 // ---- Cards ------------------------------------------------------------------------------
@@ -243,11 +259,15 @@ function planetCard(p) {
   fill($('card'), 
     el('h2', { textContent: planetName(p) }),
     facts([
-      ['Kind', TYPE_LABEL[p.type]], ['Size', about('size', `${fmt(p.radius)} \u00d7 Earth`)], ['Year', about('period', p.period < 700 ? `${fmt(p.period)} days` : `${fmt(p.period / 365.25)} Earth years`)],
+      ['Kind', TYPE_LABEL[p.type]], ['Size', about('size', `${fmt(p.radius)} \u00d7 Earth`)], p.moonOf ? ['Goes around', `${p.moonOf}, every ${fmt(p.period)} days`] : ['Year', about('period', p.period < 700 ? `${fmt(p.period)} days` : `${fmt(p.period / 365.25)} Earth years`)],
+      ['Gravity', about('mass', `${fmt(p.gravity)} \u00d7 Earth`)],
       ['Heat', about('temperature', `${fmt(Math.round(p.temp - 273))} \u00b0C`)], ['Found in', p.year ? String(p.year) : ''],
     ]),
     p.real && !p.id.startsWith('sol:') ? el('p', { className: 'small', textContent: 'The planet is real. Its colours are imagined, because no telescope can see them yet.' }) : null,
-    button('Land here', 'red', land), list,
+    button('Land here', 'red', land),
+    p.moons?.length ? el('div', { className: 'row' }, el('b', { textContent: p.moons.length > 1 ? 'Moons to visit' : 'Moon to visit' }), p.moons.map((m) => button(m.name, 'white', () => choosePlanet(m)))) : null,
+    p.moonOf ? button(`Back to ${p.moonOf}`, 'white', () => choosePlanet(planets.find((q) => q.name === p.moonOf))) : null,
+    list,
   )
 }
 
@@ -256,7 +276,7 @@ function drawTools() {
   const w = world(), set = (t) => () => { tool = t; surface.hover(null); if (t !== 'look') surface.goHome(); drawTools() }
   $('tools').hidden = false
   $('tools').replaceChildren(
-    el('div', { className: 'row' }, button('Look', '', set('look'), { 'aria-pressed': String(tool === 'look') }), button('Build', '', set('build'), { 'aria-pressed': String(tool !== 'look') }), button('Life Lab', 'teal', openLab), tool === 'look' && button('Scan', 'yellow', scan), tool === 'look' && button('Jump', 'white', () => { if (surface.jump()) noteJump() })),
+    el('div', { className: 'row' }, button('Look', '', set('look'), { 'aria-pressed': String(tool === 'look') }), button('Build', '', set('build'), { 'aria-pressed': String(tool !== 'look') }), button('Life Lab', 'teal', openLab), tool === 'look' && button('Scan', 'yellow', scan), tool === 'look' && button('Jump', 'white', () => { if (surface.jump()) noteJump() }), tool === 'look' && button('Photo', 'white', () => { snap = planetName(planet) })),
     tool === 'look'
       ? el('p', { textContent: `${w.creatures.length} creature${w.creatures.length === 1 ? '' : 's'} and ${w.blocks.length} building piece${w.blocks.length === 1 ? '' : 's'} here. Glow gems found: ${w.gems?.length ?? 0} of ${GEMS}. Gravity is ${planet.guessed?.some((g) => g === 'mass' || g === 'size') ? 'about ' : ''}${fmt(planet.gravity)} \u00d7 Earth\u2019s.${surface.env.dome ? ' This world is too harsh for life outside, so creatures live in invisible domes.' : ''} Tap the ground to walk.` })
       : el('div', { className: 'pieces' },
@@ -273,6 +293,7 @@ function drawTools() {
 
 // Nova hears about the first jump of each landing.
 function noteJump() {
+  play('jump')
   if (jumped) return
   jumped = true
   link.send({ t: 'event', kind: 'jump' })
@@ -280,6 +301,7 @@ function noteJump() {
 function scan() {
   const seen = surface.scan()
   if (!seen) return
+  play('scan')
   found = seen.length ? seen : [{ real: true, name: 'Nothing close by', fact: 'Walk further and scan again.' }]
   link.send({ t: 'scan', world: planet.id, kinds: seen.map((f) => f.shape) })
   drawTools()
@@ -508,6 +530,13 @@ async function start() {
     active.update(dt, time)
     drawLabels(dt)
     renderer.render(active.scene, active.camera)
+    if (snap) {
+      // Saves the picture just drawn, without the buttons.
+      const name = `MyVerse ${snap}.png`
+      snap = null
+      play('tap')
+      canvas.toBlob((blob) => { if (blob) { const a = el('a', { href: URL.createObjectURL(blob), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000) } })
+    }
     if (watchSpeed(real, stats)) resize()
     Object.assign(stats, { level: quality.level, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles })
   })

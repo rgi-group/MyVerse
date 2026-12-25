@@ -230,9 +230,23 @@ test('the Mars mission needs a landing', () => {
 
 test('starting over keeps what the grown-up switched off', () => {
   const u = new Universe()
-  u.handle({ t: 'settings', voice: false, motion: false, playMinutes: 30, nickname: 'Bee' })
+  u.handle({ t: 'settings', voice: false, sound: false, motion: false, playMinutes: 30, nickname: 'Bee' })
   u.handle({ t: 'build', world: 'w', kind: 'red', x: 0, y: 0, z: 0 })
   const [state] = u.handle({ t: 'reset' })
-  assert.deepEqual(state.settings, { nickname: 'Explorer', voice: false, motion: false, playMinutes: 30 })
+  assert.deepEqual(state.settings, { nickname: 'Explorer', voice: false, sound: false, motion: false, playMinutes: 30 })
   assert.deepEqual(state.worlds, {})
+})
+
+test('our own moons can be landed on and keep a dome', async () => {
+  const { solarPlanets, environment } = await import('../src/shared/worlds.js')
+  const planets = solarPlanets(new Date('2026-01-01'))
+  const moons = planets.flatMap((p) => p.moons)
+  assert.deepEqual(moons.map((m) => m.id), ['sol:Moon', 'sol:Io', 'sol:Europa', 'sol:Titan'])
+  const moon = moons[0]
+  assert.ok(Math.abs(moon.gravity - 0.165) < 0.01) // about a sixth of Earth's
+  for (const m of moons) assert.equal(environment(m).dome, true)
+  const u = new Universe()
+  u.handle({ t: 'event', kind: 'land', name: 'The Moon', tags: ['Moon', 'rock'] })
+  const { logbook } = await import('../src/shared/log.js')
+  assert.ok(logbook(novaView(u.state.brain), u.state.worlds, u.state.names).badges.find((b) => b.name === 'Moon walker').earned)
 })

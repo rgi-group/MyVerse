@@ -13,6 +13,12 @@ const SOLAR = [
   ['Uranus', 4.01, 14.5, 76, 'icegiant', 19.18916464, 0.04725744, 313.23810451, 170.9542763, 0.77263783, 74.01692503, 428.48202785, 0.40805281, 30589],
   ['Neptune', 3.88, 17.1, 72, 'icegiant', 30.06992276, 0.00859048, -55.12002969, 44.96476227, 1.77004347, 131.78422574, 218.45945325, -0.32241464, 59800],
 ]
+// Moons to land on: name, radius and mass in Earths, temperature in kelvin, kind, days to go around its planet.
+const MOONS = {
+  Earth: [['Moon', 0.273, 0.0123, 250, 'rock', 27.3]],
+  Jupiter: [['Io', 0.286, 0.015, 110, 'lava', 1.77], ['Europa', 0.245, 0.008, 102, 'ice', 3.55]],
+  Saturn: [['Titan', 0.404, 0.0225, 94, 'titan', 15.9]],
+}
 const RAD = Math.PI / 180
 
 export function heliocentric(el, date) {
@@ -44,7 +50,7 @@ export function classify(radius, tempK) {
 
 export const TYPE_LABEL = {
   gas: 'Gas giant', icegiant: 'Ice giant', lava: 'Lava world', desert: 'Hot desert world', temperate: 'Mild world',
-  ice: 'Frozen world', rock: 'Rocky world', mars: 'Cold desert world', venus: 'Cloudy oven world',
+  ice: 'Frozen world', rock: 'Rocky world', mars: 'Cold desert world', venus: 'Cloudy oven world', titan: 'Hazy moon',
 }
 
 const finish = (p) => ({ ...p, gravity: p.gravity ?? clamp(p.mass / p.radius ** 2, 0.05, 6) })
@@ -52,7 +58,8 @@ const finish = (p) => ({ ...p, gravity: p.gravity ?? clamp(p.mass / p.radius ** 
 export function solarPlanets(date = new Date()) {
   return SOLAR.map(([name, radius, mass, temp, type, a, e, L, w, i, n, dL, dw, period]) => {
     const pos = heliocentric({ a, e, L, w, i, n, dL, dw }, date)
-    return finish({ id: `sol:${name}`, name, real: true, radius, mass, temp, type, a, period, angle: Math.atan2(pos.y, pos.x), rings: name === 'Saturn' })
+    const moons = (MOONS[name] ?? []).map(([moon, r, m, t, kind, days]) => finish({ id: `sol:${moon}`, name: moon === 'Moon' ? 'The Moon' : moon, real: true, radius: r, mass: m, temp: t, type: kind, period: days, moonOf: name }))
+    return finish({ id: `sol:${name}`, name, real: true, radius, mass, temp, type, a, period, angle: Math.atan2(pos.y, pos.x), rings: name === 'Saturn', moons })
   })
 }
 
@@ -96,7 +103,7 @@ export function imaginedPlanets(star) {
 // What a creature living there has to cope with.
 export function environment(p) {
   const c = p.temp - 273
-  const hostile = ['gas', 'icegiant', 'lava', 'venus'].includes(p.type) || c > 80 || c < -90 || p.id === 'sol:Mercury'
+  const hostile = ['gas', 'icegiant', 'lava', 'venus'].includes(p.type) || c > 80 || c < -90 || p.id === 'sol:Mercury' || !!p.moonOf
   const rand = rng(`env:${p.id}`)
   return {
     dome: hostile,

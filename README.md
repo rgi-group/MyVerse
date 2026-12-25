@@ -6,6 +6,9 @@ A 3D space game for children, with a robot friend called Nova who learns alongsi
 - **Land and walk** across each world: fly down in your ship, tap the ground to walk over hills and around lakes, and scan plants, rocks and crystals to learn what they are.
 - **Hunt for glow gems**: every world hides six, each under a beam of light. The scanner points to the nearest one.
 - **Jump** to feel each world's real gravity: high and slow on Mars, barely off the deck at Jupiter.
+- **Land on real moons**: the Moon, Io, Europa and Titan, each with its planet hanging in the sky.
+- **Take a photo** of any world. It saves a picture to the tablet or computer, nowhere else.
+- **Sounds** for flying, landing, gems and building, and a soft hum for each place. They are made by the game itself, and the grown-up can switch them off in the companion app.
 - **Fill the logbook**: 31 missions, 53 facts with quizzes, and 16 badges to earn.
 - **Make life** in the Life Lab: mix a pond, edit DNA letters, let generations adapt to a world, set creatures free and raise babies from two parents.
 - **Build** on any planet with blocks, domes, rockets and telescopes.
@@ -39,6 +42,7 @@ Every place carries a Real or Imagined tag. A full 1:1 copy of our galaxy is not
 | Known planets, with sizes and orbits where measured (guesses are marked) | Colours and landscapes of planets around other stars |
 | Where our own planets are today, and their surface maps | Planets of stars where none are known yet |
 | Positions of nearby galaxies and the galactic centre | The drawn shape of the Milky Way's arms |
+| The sizes, gravity and coldness of the Moon, Io, Europa and Titan | The shape of the hills on every world, and how big a moon's planet looks from its ground |
 | Sky and ground colours on our own rocky planets, roughly | Plants and crystals on other worlds, and the neighbour planets drawn huge in their skies |
 | | The coloured mist behind each star system. Real space is black |
 | How strongly each world pulls when you jump (a guess where a planet's mass or size is not yet measured) | Glow gems |

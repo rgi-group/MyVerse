@@ -11,13 +11,17 @@ const SOL = {
   Earth: { top: '#3f8fe0', horizon: '#c4e4f4', ground: '#5aa84f', patch: '#7dba55', shore: '#e6d9a8', high: '#8d9089', water: '#1f6fa8', flora: ['#3f9a4a', '#6cc56f', '#8fd06a'], plants: 1, stars: 0 },
   Mars: { top: '#b98f72', horizon: '#e8c8a6', ground: '#b4532c', patch: '#c96a3c', shore: '#c96a3c', high: '#7a331d', stars: 0 },
   Venus: { top: '#b8862c', horizon: '#f0cf7a', ground: '#8a6a3a', patch: '#9c7a44', shore: '#9c7a44', high: '#5f4726', stars: 0 },
+  Moon: { top: '#04030a', horizon: '#121016', ground: '#8f8c88', patch: '#a3a09b', shore: '#a3a09b', high: '#5f5c59', stars: 1 },
+  Io: { top: '#04030a', horizon: '#1a1410', ground: '#c9b04a', patch: '#d9c35c', shore: '#ff7a2a', high: '#7a5a2a', water: '#ff6a1f', stars: 1 },
+  Europa: { top: '#04030a', horizon: '#10121c', ground: '#d9d4c8', patch: '#c9b9a0', shore: '#b08a6a', high: '#f2f2f2', stars: 1 },
+  Titan: { top: '#9a6a1e', horizon: '#e0a850', ground: '#7a5a30', patch: '#8c6a3a', shore: '#5a4020', high: '#b89a70', water: '#3a2c18', stars: 0 },
   Mercury: { top: '#04030a', horizon: '#15111d', ground: '#8a7f78', patch: '#9a9088', shore: '#9a9088', high: '#57504c', stars: 1 },
 }
 
 export function worldLook(planet, palette) {
   const sol = planet.id.startsWith('sol:'), r = rng(`paint:${planet.id}`), h = r()
   let look
-  if (sol && SOL[planet.name]) look = { ...SOL[planet.name] }
+  if (sol && SOL[planet.id.slice(4)]) look = { ...SOL[planet.id.slice(4)] }
   else if (planet.type === 'gas' || planet.type === 'icegiant') look = { top: new THREE.Color(palette[2]).multiplyScalar(0.55), horizon: palette[1], ground: palette[0], patch: palette[1], shore: palette[1], high: palette[2], stars: 0.2 }
   else if (planet.type === 'temperate') {
     const sky = h + 0.42 + r() * 0.16
@@ -101,6 +105,8 @@ const SHAPES = {
 const FACTS = {
   'sol:Earth': 'Real trees make much of the oxygen we breathe.', 'sol:Mars': 'Mars is red because its dust is rusty iron.',
   'sol:Venus': 'Venus rock is hot enough to melt lead.', 'sol:Mercury': 'Mercury is covered in craters, like our Moon.',
+  'sol:Moon': 'Astronauts brought Moon rocks home. They are billions of years old.', 'sol:Io': 'Io has more active volcanoes than any other world we know.',
+  'sol:Europa': 'Scientists think a salty ocean hides under the ice of Europa.', 'sol:Titan': 'Titan has rivers and lakes of liquid methane, not water.',
 }
 
 // Scatters the scenery, and remembers what each kind is so the scanner can name it.
