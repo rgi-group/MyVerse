@@ -87,11 +87,12 @@ WantedBy=multi-user.target
 
 ## Bench test, in this order
 
-1. Nano only, servo supply off. Open a serial monitor at 9600 baud. It prints `R`. Touch pads print `T head` and `T tummy`.
-2. LEDs. Send `M love`; the eyes turn pink.
-3. One servo with no arm fitted. Send `E 1` at least every 5 seconds. It should move gently, then go limp when you stop. Send `E 1`, then `E 0`: it should go limp at once.
-4. Fit the arms at 90 degrees. Tighten `LOW_LIMIT` and `HIGH_LIMIT` in `nova.ino` so nothing touches the case.
-5. Connect the Pi.
+1. Nano only, inlet unplugged. Open a serial monitor at 9600 baud. It prints `R`.
+2. Leave the 2.5 A servo fuse out and plug in the inlet, so only the 1 A branch is live. Touch pads print `T head` and `T tummy`. Send `M love`; the eyes turn pink.
+3. Unplug, fit the 2.5 A fuse, plug in. One servo with no arm fitted. Send `M happy`, then `E 1` at least every 5 seconds. It should move gently, then go limp when you stop. Send `M happy`, `E 1`, then `E 0`: it should go limp at once.
+4. Send `M happy` once, then keep sending only `E 1`. After 20 seconds it should go limp by itself, and move again after the next `M` command or touch.
+5. Fit the arms at 90 degrees. Tighten `LOW_LIMIT` and `HIGH_LIMIT` in `nova.ino` so nothing touches the case.
+6. Connect the Pi.
 
 ## Serial protocol
 

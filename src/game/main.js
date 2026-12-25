@@ -75,6 +75,8 @@ const link = connect((m) => {
     showQuiz(m.quiz)
     // When the robot is connected it does the talking.
     if (m.say && touched && state.settings.voice && !state.body) speak(m.say)
+  } else if (m.t === 'sound') {
+    setSound(m.sound)
   } else if (m.t === 'saved') {
     $('unsaved').hidden = m.ok
   } else if (m.t === 'named') {
@@ -267,7 +269,7 @@ function planetCard(p) {
     el('h2', { textContent: planetName(p) }),
     facts([
       ['Kind', TYPE_LABEL[p.type]], ['Size', about('size', `${fmt(p.radius)} \u00d7 Earth`)], p.moonOf ? ['Goes around', `${p.moonOf}, every ${fmt(p.period)} days`] : ['Year', about('period', p.period < 700 ? `${fmt(p.period)} days` : `${fmt(p.period / 365.25)} Earth years`)],
-      ['Gravity', about('mass', `${fmt(p.gravity)} \u00d7 Earth`)],
+      ['Gravity', p.guessed?.some((k) => k === 'mass' || k === 'size') ? `about ${fmt(p.gravity)} \u00d7 Earth, a guess` : `${fmt(p.gravity)} \u00d7 Earth`],
       ['Heat', about('temperature', `${fmt(Math.round(p.temp - 273))} \u00b0C`)], ['Found in', p.year ? String(p.year) : ''],
     ]),
     p.real && !p.id.startsWith('sol:') ? el('p', { className: 'small', textContent: 'The planet is real. Its colours are imagined, because no telescope can see them yet.' }) : null,

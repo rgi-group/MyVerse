@@ -5,7 +5,7 @@ A 3D space game for children, with a robot friend called Nova who learns alongsi
 - **Explore** a map of 112,390 real stars and 5,027 real planets, then keep going into unmapped space, where stars are imagined and the first person to arrive names them.
 - **Land and walk** across each world: fly down in your ship, tap the ground to walk over hills and around lakes, and scan plants, rocks and crystals to learn what they are.
 - **Hunt for glow gems**: every world hides six, each under a beam of light. The scanner points to the nearest one.
-- **Jump** to feel each world's real gravity: high and slow on Mars, barely off the deck at Jupiter.
+- **Jump** to feel each world's real gravity: high and slow on Mars, barely off the deck at Jupiter. Below 0.15 of Earth's gravity (Europa and Titan) the jump is held at 0.15, so it does not last all day.
 - **Land on real moons**: the Moon, Io, Europa and Titan, each with its planet hanging in the sky.
 - **Take a photo** of any world. It saves a picture to the tablet or computer, nowhere else.
 - **Sounds** for flying, landing, gems and building, and a soft hum for each place. They are made by the game itself, and the grown-up can switch them off in the companion app.

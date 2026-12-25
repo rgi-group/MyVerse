@@ -80,4 +80,6 @@ export function mood(seed) {
 export function setSound(yes) {
   on = yes
   if (!on) mood(null)
+  // Sounds already playing stop too, not only the ones still to come.
+  if (out) out.gain.value = on ? 0.5 : 0
 }

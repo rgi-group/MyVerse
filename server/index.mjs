@@ -124,6 +124,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       // The body obeys at once, but a setting is only shown as changed after it is on disk,
       // so "motion off" on the phone is still off after a power cut.
       if (m.t === 'settings') {
+        // The game goes quiet at once, as the body does. The other settings still wait for the save.
+        broadcast({ t: 'sound', sound: m.settings.sound !== false })
         // A copy, so a later change cannot alter what this save is reported to hold.
         const copy = structuredClone(m), era = resets
         owed = null

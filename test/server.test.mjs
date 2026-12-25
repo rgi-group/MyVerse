@@ -100,6 +100,8 @@ test('a save that fails is reported, not hidden', async () => {
   const late = connect(app.port)
   assert.equal((await late.until((m) => m.t === 'saved')).ok, false)
   assert.equal(phone.seen.some((m) => m.t === 'settings'), false)
+  // Sound is the one thing the game is told at once, so switching it off is never ignored.
+  assert.equal(phone.seen.find((m) => m.t === 'sound').sound, true)
   await assert.rejects(app.close(), /could not be saved/i)
 })
 
