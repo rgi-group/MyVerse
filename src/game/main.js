@@ -2,6 +2,9 @@ import * as THREE from 'three'
 import { createGalaxy, LANDMARKS, LY } from './galaxy.js'
 import { createSystem, planetPalette } from './system.js'
 import { worldLook } from './look.js'
+import { quality, watchSpeed, settleQuality } from './quality.js'
+import { GEMS } from '../shared/universe.js'
+import { logbook } from '../shared/log.js'
 import { createSurface, createLab } from './surface.js'
 import { starTemp, starKind, tempColour } from './colour.js'
 import { solarPlanets, exoPlanets, imaginedPlanets, TYPE_LABEL } from '../shared/worlds.js'
@@ -30,7 +33,7 @@ const state = { names: {}, worlds: {}, settings: { voice: true }, body: false }
 let galaxy, view = 'loading', active = null, system = null, surface = null, lab = null
 let here = null, chosen = null, planet = null, planets = []
 let tool = 'look', piece = 'red', draft = null, soup = new Set(), brood = null, parents = null, release = null, quiz = null
-let touched = false, busy = false, found = []
+let touched = false, busy = false, found = [], jumped = false
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 
 // ---- Nova -------------------------------------------------------------------------------
@@ -48,13 +51,14 @@ function showNova(n, say) {
 }
 const link = connect((m) => {
   if (m.t === 'state') {
-    Object.assign(state, { names: m.names, worlds: m.worlds, settings: m.settings })
+    Object.assign(state, { names: m.names, worlds: m.worlds, settings: m.settings, nova: m.nova })
     showNova(m.nova, m.quiz ? `Do you remember? ${m.quiz.q}` : m.nova.facts ? `Welcome back, ${m.settings.nickname}! Where shall we go?` : 'Hello! I am Nova. Tap a star and let us fly!')
     showQuiz(m.quiz)
     surface?.sync(world())
     if (parents) parents = []
     if (view !== 'loading' && !galaxy.flying()) refresh()
   } else if (m.t === 'nova') {
+    state.nova = m.nova
     showNova(m.nova, m.say)
     showQuiz(m.quiz)
     // When the robot is connected it does the talking.
@@ -109,6 +113,7 @@ function setView(next) {
   labelCache.clear()
   labelList = []
   labelAge = 1
+  settleQuality()
   resize()
   refresh()
 }
@@ -117,6 +122,7 @@ function refresh() {
   $('back').hidden = !back
   $('back').textContent = back ?? ''
   $('goto').hidden = view !== 'galaxy'
+  $('log').hidden = view === 'loading' || view === 'lab'
   $('card').hidden = true
   $('tools').hidden = true
   const title = (name, real, text) => { $('title').textContent = name; $('sub').replaceChildren(real == null ? '' : badge(real), ` ${text}`) }
@@ -205,11 +211,12 @@ function land() {
     planet = p
     tool = 'look'
     found = []
-    surface = createSurface(canvas, planet, tempColour(starTemp(here.ci)), planets)
+    jumped = false
+    surface = createSurface(canvas, planet, tempColour(starTemp(here.ci)), planets, { onGem: (i) => link.send({ t: 'collect', world: planet.id, i }), onJump: noteJump })
     surface.sync(world())
     setView('surface')
     announce(planetName(planet), TYPE_LABEL[planet.type])
-    link.send({ t: 'event', kind: 'land', name: planetName(planet), tags: planet.id.startsWith('sol:') ? [planet.name] : [] })
+    link.send({ t: 'event', kind: 'land', name: planetName(planet), tags: planet.id.startsWith('sol:') ? [planet.name, planet.type] : [planet.type] })
   })
 }
 $('back').onclick = () => {
@@ -249,9 +256,9 @@ function drawTools() {
   const w = world(), set = (t) => () => { tool = t; surface.hover(null); if (t !== 'look') surface.goHome(); drawTools() }
   $('tools').hidden = false
   $('tools').replaceChildren(
-    el('div', { className: 'row' }, button('Look', '', set('look'), { 'aria-pressed': String(tool === 'look') }), button('Build', '', set('build'), { 'aria-pressed': String(tool !== 'look') }), button('Life Lab', 'teal', openLab), tool === 'look' && button('Scan', 'yellow', scan)),
+    el('div', { className: 'row' }, button('Look', '', set('look'), { 'aria-pressed': String(tool === 'look') }), button('Build', '', set('build'), { 'aria-pressed': String(tool !== 'look') }), button('Life Lab', 'teal', openLab), tool === 'look' && button('Scan', 'yellow', scan), tool === 'look' && button('Jump', 'white', () => { if (surface.jump()) noteJump() })),
     tool === 'look'
-      ? el('p', { textContent: `${w.creatures.length} creature${w.creatures.length === 1 ? '' : 's'} and ${w.blocks.length} building piece${w.blocks.length === 1 ? '' : 's'} here.${surface.env.dome ? ' This world is too harsh for life outside, so creatures live in invisible domes.' : ''} Tap the ground to walk.` })
+      ? el('p', { textContent: `${w.creatures.length} creature${w.creatures.length === 1 ? '' : 's'} and ${w.blocks.length} building piece${w.blocks.length === 1 ? '' : 's'} here. Glow gems found: ${w.gems?.length ?? 0} of ${GEMS}. Gravity is ${planet.guessed?.some((g) => g === 'mass' || g === 'size') ? 'about ' : ''}${fmt(planet.gravity)} \u00d7 Earth\u2019s.${surface.env.dome ? ' This world is too harsh for life outside, so creatures live in invisible domes.' : ''} Tap the ground to walk.` })
       : el('div', { className: 'pieces' },
         PIECES.map(([k, c]) => {
           const b = button('', '', () => { tool = 'build'; piece = k; surface.goHome(); drawTools() }, { 'aria-pressed': String(tool === 'build' && piece === k) })
@@ -264,11 +271,17 @@ function drawTools() {
   )
 }
 
+// Nova hears about the first jump of each landing.
+function noteJump() {
+  if (jumped) return
+  jumped = true
+  link.send({ t: 'event', kind: 'jump' })
+}
 function scan() {
   const seen = surface.scan()
   if (!seen) return
   found = seen.length ? seen : [{ real: true, name: 'Nothing close by', fact: 'Walk further and scan again.' }]
-  link.send({ t: 'event', kind: 'scan' })
+  link.send({ t: 'scan', world: planet.id, kinds: seen.map((f) => f.shape) })
   drawTools()
 }
 
@@ -383,6 +396,16 @@ function randomUnknown() {
     if (list.length) return list[Math.floor(Math.random() * list.length)]
   }
 }
+// ---- Logbook ----------------------------------------------------------------------------
+$('log').onclick = () => {
+  if (!state.nova) return
+  const { stats, badges } = logbook(state.nova, state.worlds, state.names), won = badges.filter((b) => b.earned).length
+  fill($('logstats'), facts(stats))
+  fill($('badges'), el('h3', { textContent: `Badges: ${won} of ${badges.length}` }), el('div', { className: 'badges' }, badges.map((b) => el('div', { className: b.earned ? 'badge earned' : 'badge' },
+    el('b', { textContent: b.name }), el('span', { textContent: b.earned ? `${b.text}. Earned!` : b.need > 1 ? `${b.text} (${b.have} of ${b.need})` : b.text })))))
+  $('logbook').showModal()
+}
+
 $('goto').onclick = () => { $('search').value = ''; listPlaces(); $('places').showModal() }
 $('search').oninput = (e) => listPlaces(e.target.value)
 
@@ -444,7 +467,7 @@ function drawLabels(dt) {
 let renderer
 function resize() {
   if (!renderer) return
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+  renderer.setPixelRatio(Math.min(devicePixelRatio, quality.ratio))
   renderer.setSize(innerWidth, innerHeight, false)
   if (!active) return
   const cam = active.camera
@@ -477,14 +500,16 @@ async function start() {
   here = galaxy.star(0)
   chosen = here
   setView('galaxy')
-  const clock = new THREE.Clock()
+  const clock = new THREE.Clock(), stats = window.myverseStats = {} // for checking speed while testing
   let time = 0
   renderer.setAnimationLoop(() => {
-    const dt = Math.min(clock.getDelta(), 0.1)
+    const real = clock.getDelta(), dt = Math.min(real, 0.1)
     time += dt
     active.update(dt, time)
     drawLabels(dt)
     renderer.render(active.scene, active.camera)
+    if (watchSpeed(real, stats)) resize()
+    Object.assign(stats, { level: quality.level, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles })
   })
 }
 start()

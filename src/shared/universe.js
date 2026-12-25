@@ -7,8 +7,12 @@ import { nameChoices, makeName } from './names.js'
 export const LIMITS = { creatures: 12, blocks: 500, worlds: 500, names: 5000, span: 14, height: 12 }
 export const BLOCKS = ['red', 'yellow', 'teal', 'white', 'ink', 'glass', 'dome', 'telescope', 'rocket', 'tree', 'lamp']
 const TAGS = new Set(['sun', 'star', 'planet', 'redStar', 'blueStar', 'giantStar', 'exoplanet', 'imagined', 'galaxyCentre', 'farGalaxy',
-  'Mercury', 'Venus', 'Earth', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune'])
-const CLIENT_EVENTS = new Set(['visitStar', 'visitPlanet', 'land', 'gene', 'evolve', 'scan'])
+  'Mercury', 'Venus', 'Earth', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune',
+  'gas', 'icegiant', 'lava', 'desert', 'temperate', 'ice', 'rock', 'mars', 'venus'])
+const CLIENT_EVENTS = new Set(['visitStar', 'visitPlanet', 'land', 'gene', 'evolve', 'jump'])
+// Every world hides this many glow gems, and has these kinds of things for the scanner to find.
+export const GEMS = 6
+export const FINDS = ['rock', 'crystal', 'tree', 'cap']
 
 const isId = (v) => typeof v === 'string' && v.length > 0 && v.length <= 80 && !v.includes('__')
 const inSpan = (v) => Number.isInteger(v) && Math.abs(v) <= LIMITS.span
@@ -88,6 +92,26 @@ export class Universe {
         w.blocks.push({ x, y, z, kind })
         out.push({ t: 'world', id: msg.world, world: w })
         feel({ kind: 'build', tags: [kind] })
+        break
+      }
+      case 'collect': {
+        const w = Number.isInteger(msg.i) && msg.i >= 0 && msg.i < GEMS && this.edit(msg.world)
+        if (!w || w.gems?.includes(msg.i)) return []
+        w.gems = [...(w.gems ?? []), msg.i]
+        out.push({ t: 'world', id: msg.world, world: w })
+        feel({ kind: 'gem', tags: w.gems.length === GEMS ? ['gemsAll'] : [] })
+        break
+      }
+      case 'scan': {
+        // Remembers which kinds of things have been scanned on this world.
+        const kinds = [...new Set(Array.isArray(msg.kinds) ? msg.kinds : [])].filter((k) => FINDS.includes(k))
+        const w = kinds.length ? this.edit(msg.world) : null
+        const fresh = w ? kinds.filter((k) => !w.found?.includes(k)) : []
+        if (fresh.length) {
+          w.found = [...(w.found ?? []), ...fresh]
+          out.push({ t: 'world', id: msg.world, world: w })
+        }
+        feel({ kind: 'scan', tags: fresh.length ? ['discover'] : [] })
         break
       }
       case 'unbuild': {

@@ -60,6 +60,23 @@ test('only files inside dist are served', async () => {
   await app.close()
 })
 
+test('big files are sent squashed, and not sent again when the browser already has them', async () => {
+  const { app, dir } = await boot()
+  await writeFile(path.join(dir, 'dist', 'big.js'), 'let stars = 1\n'.repeat(500))
+  const get = (headers) => new Promise((ok) => http.get({ port: app.port, path: '/big.js', headers }, (r) => { let n = 0; r.on('data', (d) => { n += d.length }); r.on('end', () => ok({ code: r.statusCode, head: r.headers, bytes: n })) }))
+  const plain = await get({})
+  assert.equal(plain.bytes, 7000)
+  assert.equal(plain.head['content-encoding'], undefined)
+  const packed = await get({ 'accept-encoding': 'gzip, br' })
+  assert.equal(packed.head['content-encoding'], 'gzip')
+  assert.ok(packed.bytes < 500, String(packed.bytes))
+  const again = await get({ 'if-none-match': packed.head.etag })
+  assert.deepEqual([again.code, again.bytes], [304, 0])
+  await writeFile(path.join(dir, 'dist', 'big.js'), 'let stars = 2\n'.repeat(400))
+  assert.equal((await get({ 'if-none-match': packed.head.etag })).bytes, 5600)
+  await app.close()
+})
+
 test('settings are on disk before anyone is told', async () => {
   const { app, file } = await boot()
   const phone = connect(app.port)

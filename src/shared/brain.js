@@ -13,7 +13,7 @@ const QUIZ_GAP = 90e3
 const EVENTS = {
   visitStar: { topic: 'stars', xp: 5 }, visitPlanet: { topic: 'planets', xp: 6 }, land: { topic: 'planets', xp: 4 },
   nameStar: { topic: 'stars', xp: 10 }, gene: { topic: 'life', xp: 1 }, seed: { topic: 'life', xp: 12 },
-  evolve: { topic: 'life', xp: 2 }, breed: { topic: 'life', xp: 10 }, build: { topic: 'build', xp: 1 }, touch: { xp: 1 }, scan: { topic: 'planets', xp: 1 },
+  evolve: { topic: 'life', xp: 2 }, breed: { topic: 'life', xp: 10 }, build: { topic: 'build', xp: 1 }, touch: { xp: 1 }, scan: { topic: 'planets', xp: 1 }, gem: { topic: 'planets', xp: 5 }, jump: { topic: 'planets', xp: 1 },
 }
 
 export const MISSIONS = [
@@ -30,9 +30,27 @@ export const MISSIONS = [
   { id: 'telescope', topic: 'build', tag: 'telescope', text: 'Put a telescope on another world' },
   { id: 'centre', topic: 'stars', tag: 'galaxyCentre', text: 'Travel to the middle of the galaxy' },
   { id: 'village', topic: 'build', tag: 'build', n: 60, text: 'Build a village of 60 pieces' },
+  { id: 'scan', topic: 'planets', tag: 'scan', text: 'Land on a planet and use your scanner' },
+  { id: 'gem', topic: 'planets', tag: 'gem', text: 'Find a glow gem hidden on a planet' },
+  { id: 'jump', topic: 'planets', tag: 'jump', text: 'Jump on a planet to feel its gravity' },
+  { id: 'giant', topic: 'stars', tag: 'giantStar', text: 'Find a giant star' },
+  { id: 'rocket', topic: 'build', tag: 'rocket', text: 'Build a rocket' },
+  { id: 'family', topic: 'life', tag: 'breed', n: 3, text: 'Raise 3 babies' },
+  { id: 'jupiter', topic: 'planets', tag: 'land:Jupiter', text: 'Float above the clouds of Jupiter' },
+  { id: 'namer', topic: 'stars', tag: 'nameStar', n: 3, text: 'Name 3 stars in unmapped space' },
+  { id: 'finds', topic: 'planets', tag: 'discover', n: 6, text: 'Scan 6 new kinds of things' },
+  { id: 'lamps', topic: 'build', tag: 'lamp', n: 4, text: 'Light up a base with 4 lamps' },
+  { id: 'zoo', topic: 'life', tag: 'seed', n: 5, text: 'Start 5 new kinds of life' },
+  { id: 'andromeda', topic: 'stars', tag: 'farGalaxy', text: 'Fly out to another galaxy' },
+  { id: 'gems', topic: 'planets', tag: 'gem', n: 12, text: 'Find 12 glow gems' },
+  { id: 'lava', topic: 'planets', tag: 'land:lava', text: 'Land on a lava world' },
+  { id: 'clear', topic: 'planets', tag: 'gemsAll', text: 'Find every glow gem on one planet' },
+  { id: 'voyager', topic: 'planets', tag: 'land', n: 15, text: 'Make 15 landings' },
+  { id: 'evolve2', topic: 'life', tag: 'evolve', n: 25, text: 'Help creatures change over 25 generations' },
+  { id: 'city', topic: 'build', tag: 'build', n: 200, text: 'Build a city of 200 pieces' },
 ]
 
-const STAGES = [[1, 'Spark'], [3, 'Scout'], [6, 'Navigator'], [10, 'Stargazer']]
+const STAGES = [[1, 'Spark'], [3, 'Scout'], [6, 'Navigator'], [10, 'Stargazer'], [14, 'Pathfinder'], [19, 'Galaxy Guide']]
 export const levelOf = (xp) => 1 + Math.floor(Math.sqrt(xp / 30))
 const xpFor = (level) => 30 * (level - 1) ** 2
 

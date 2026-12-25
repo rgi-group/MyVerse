@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { quality } from './quality.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { rng, clamp } from '../shared/rng.js'
 import { makeName } from '../shared/names.js'
@@ -205,7 +206,7 @@ export async function createGalaxy(canvas, onProgress) {
       halo.position.copy(controls.target)
       halo.quaternion.copy(camera.quaternion)
       halo.scale.setScalar(controls.getDistance() * 0.42)
-      const dist = camera.position.length(), dpr = Math.min(devicePixelRatio, 2), scale = innerHeight / 1.04
+      const dist = camera.position.length(), dpr = Math.min(devicePixelRatio, quality.ratio), scale = innerHeight / 1.04
       for (const s of [real, imagined]) if (s) { s.material.uniforms.dpr.value = dpr; s.material.uniforms.far.value = clamp(dist / 3000) }
       for (const g of [disc, ...others]) { g.material.uniforms.dpr.value = dpr; g.material.uniforms.scale.value = scale }
       disc.material.uniforms.glow.value = 0.45 + 0.55 * clamp(Math.log10(1 + controls.getDistance()) / 4)

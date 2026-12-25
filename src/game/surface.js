@@ -2,9 +2,10 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { environment } from '../shared/worlds.js'
 import { rng, clamp } from '../shared/rng.js'
-import { LIMITS } from '../shared/universe.js'
+import { LIMITS, GEMS } from '../shared/universe.js'
 import { creatureMesh, animateCreature, isSharedGeometry } from './creature.js'
 import { planetPalette } from './system.js'
+import { quality } from './quality.js'
 import { worldLook, skyDome, skyPlanet, scatter, shipMesh, explorerMesh, droneMesh } from './look.js'
 
 const COLOURS = { red: '#ff5a36', yellow: '#ffc933', teal: '#16a394', white: '#f7f4f0', ink: '#3b3047' }
@@ -64,7 +65,8 @@ const HOME = { x: 2, z: 5 }, REACH = 330
 
 // A whole landscape to walk across. The middle is kept flat for building; hills, lakes and
 // mountains lie beyond. siblings are the other planets of this star, shown in the sky.
-export function createSurface(canvas, planet, sunColour, siblings = []) {
+// hooks.onGem(i) and hooks.onJump() tell the game what the explorer did.
+export function createSurface(canvas, planet, sunColour, siblings = [], hooks = {}) {
   const env = environment(planet), palette = planetPalette(planet), look = worldLook(planet, palette), hill = noise2(`land:${planet.id}`)
   const cloudy = planet.type === 'gas' || planet.type === 'icegiant'
   const sea = cloudy || !look.water ? null : planet.type === 'lava' ? 'lava' : planet.type === 'ice' ? 'ice' : !env.dome && env.water > 0.3 ? 'water' : null
@@ -81,7 +83,7 @@ export function createSurface(canvas, planet, sunColour, siblings = []) {
   scene.add(new THREE.HemisphereLight(look.horizon.clone().lerp(new THREE.Color('#fff'), 0.4), look.ground, look.stars === 1 ? 0.9 : 1.5))
   const sun = new THREE.DirectionalLight(sunTint, 2.7)
   sun.castShadow = true
-  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.mapSize.setScalar(quality.level >= 2 ? 1024 : 2048)
   Object.assign(sun.shadow.camera, { left: -34, right: 34, top: 34, bottom: -34, far: 220 })
   sun.shadow.normalBias = 0.05
   scene.add(sun, sun.target)
@@ -114,7 +116,7 @@ export function createSurface(canvas, planet, sunColour, siblings = []) {
   }
   const ground = (x, z) => Math.max(height(x, z), waterLevel - 0.45)
   // Small squares near home, bigger ones far away.
-  const land = new THREE.PlaneGeometry(2, 2, 190, 190).rotateX(-Math.PI / 2)
+  const land = new THREE.PlaneGeometry(2, 2, quality.level >= 2 ? 120 : 160, quality.level >= 2 ? 120 : 160).rotateX(-Math.PI / 2)
   const lp = land.attributes.position, col = new Float32Array(lp.count * 3), c = new THREE.Color(), snow = new THREE.Color('#ffffff')
   const spread = (v) => Math.sign(v) * Math.abs(v) ** 1.5 * 400
   for (let i = 0; i < lp.count; i++) {
@@ -131,7 +133,7 @@ export function createSurface(canvas, planet, sunColour, siblings = []) {
   const floor = new THREE.Mesh(land, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: !cloudy }))
   floor.receiveShadow = true
   scene.add(floor)
-  let finds = []
+  let finds = [], tend = null
   if (cloudy) {
     // Giants have no ground, so explorers get a floating platform above the clouds.
     const deck = new THREE.Mesh(new THREE.CylinderGeometry(21, 17, 1.6, 56), new THREE.MeshStandardMaterial({ color: '#f2ede6', roughness: 0.7 }))
@@ -148,6 +150,7 @@ export function createSurface(canvas, planet, sunColour, siblings = []) {
     }
     const grown = scatter(planet, look, height, waterLevel)
     finds = grown.finds
+    tend = grown.tend
     scene.add(grown.group)
   }
 
@@ -167,7 +170,33 @@ export function createSurface(canvas, planet, sunColour, siblings = []) {
   explorer.position.set(HOME.x, 0, HOME.z)
   drone.position.set(HOME.x + 0.8, 1.9, HOME.z)
   scene.add(ship, explorer, drone)
-  let landing = calm ? 1 : 0, goal = null, heading = 0, stride = 0
+  let landing = calm ? 1 : 0, goal = null, heading = 0, stride = 0, lift = 0, rise = 0
+  // Real gravity decides the jump. Very weak gravity is held back a little, so a jump does not last all day.
+  const pull = 20 * clamp(planet.gravity, 0.15, 6)
+  const jump = () => { if (landing < 1 || lift > 0 || rise > 0) return false; rise = 5.6; return true }
+
+  // Glow gems: six on every world, each under a beam of light so it can be seen from far away.
+  const gems = []
+  {
+    const r = rng(`gems:${planet.id}`), body = new THREE.OctahedronGeometry(0.6), beam = new THREE.CylinderGeometry(0.16, 0.16, 80, 6, 1, true)
+    const glow = new THREE.MeshStandardMaterial({ color: '#ffe14d', emissive: '#ffb300', emissiveIntensity: 1.6, roughness: 0.2, flatShading: true, fog: false })
+    const light = new THREE.MeshBasicMaterial({ color: '#ffe89a', transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide })
+    for (let i = 0; i < GEMS; i++) {
+      let x = 0, z = 0
+      for (let tries = 0; tries < 30; tries++) {
+        const a = (i + r()) / GEMS * 6.2832, d = cloudy ? 14 : 45 + r() * (60 + i * 35)
+        x = Math.cos(a) * d; z = Math.sin(a) * d
+        if (cloudy || (height(x, z) > waterLevel + 0.4 && height(x, z) < 30)) break
+      }
+      const group = new THREE.Group(), stone = new THREE.Mesh(body, glow), ray = new THREE.Mesh(beam, light)
+      stone.scale.y = 1.4
+      ray.position.y = 40
+      group.add(stone, ray)
+      group.position.set(x, ground(x, z) + 1.3, z)
+      scene.add(group)
+      gems.push({ group, stone, taken: false, asked: null })
+    }
+  }
   const pulse = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.MeshBasicMaterial({ color: '#9ff6ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }))
   pulse.visible = false
   scene.add(pulse)
@@ -175,7 +204,10 @@ export function createSurface(canvas, planet, sunColour, siblings = []) {
 
   const keys = new Set()
   const typing = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) || document.querySelector('dialog[open]')
-  const onKey = (e) => { if (e.type === 'keyup' || typing()) keys.delete(e.code); else if (/^(Arrow|Key[WASD]$)/.test(e.code)) { keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault() } }
+  const onKey = (e) => {
+    if (e.code === 'Space' && e.type === 'keydown' && !typing() && document.activeElement?.tagName !== 'BUTTON') { e.preventDefault(); if (!e.repeat && jump()) hooks.onJump?.() }
+    if (e.type === 'keyup' || typing()) keys.delete(e.code); else if (/^(Arrow|Key[WASD]$)/.test(e.code)) { keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault() }
+  }
   const onBlur = () => keys.clear()
   addEventListener('keydown', onKey)
   addEventListener('keyup', onKey)
@@ -209,6 +241,7 @@ export function createSurface(canvas, planet, sunColour, siblings = []) {
   return {
     scene, camera, controls, env,
     sync(world) {
+      gems.forEach((g, i) => { g.taken = !!world.gems?.includes(i) })
       const keep = new Set(world.blocks.map((b) => key(b) + b.kind))
       for (const [k, b] of blocks) if (!keep.has(k + b.kind)) { free(b.group); blocks.delete(k) }
       for (const b of world.blocks) if (!blocks.has(key(b))) {
@@ -254,6 +287,9 @@ export function createSurface(canvas, planet, sunColour, siblings = []) {
       return true
     },
     // Building happens at home, so the explorer comes back to the ship for it.
+    jump,
+    gravity: planet.gravity,
+    gemsLeft: () => gems.filter((g) => !g.taken).length,
     goHome() {
       goal = null
       if (Math.hypot(explorer.position.x, explorer.position.z) < 24) return
@@ -269,7 +305,14 @@ export function createSurface(canvas, planet, sunColour, siblings = []) {
       const p = explorer.position, seen = new Set()
       marks = finds.map((f) => [f, Math.hypot(f.x - p.x, f.z - p.z)]).filter((f) => f[1] < 90).sort((a, b) => a[1] - b[1])
         .filter(([f]) => !seen.has(f.name) && seen.add(f.name)).slice(0, 4).map(([f]) => ({ ...f, pos: new THREE.Vector3(f.x, f.y, f.z) }))
-      return marks.map(({ name, fact, real, kind }) => ({ name, fact, real, kind }))
+      const out = marks.map(({ name, fact, real, shape }) => ({ name, fact, real, shape }))
+      // The scanner also points the way to the nearest gem that is still hidden.
+      const gem = gems.filter((g) => !g.taken && g.asked == null).map((g) => [g, Math.hypot(g.group.position.x - p.x, g.group.position.z - p.z)]).sort((a, b) => a[1] - b[1])[0]
+      if (gem) {
+        marks.push({ name: 'Glow gem', pos: gem[0].group.position, lift: 1.2 })
+        out.push({ name: 'Glow gem', fact: `The nearest one is about ${Math.max(1, Math.round(gem[1] / 0.7))} steps away. Look for its beam of light.`, real: false, shape: 'gem' })
+      }
+      return out
     },
     update(dt, time) {
       if (landing < 1) {
@@ -303,7 +346,20 @@ export function createSurface(canvas, planet, sunColour, siblings = []) {
         heading = Math.atan2(step.x, step.z)
         stride += dt * 11
       }
-      p.y = ground(p.x, p.z)
+      if (rise || lift > 0) {
+        rise -= pull * dt
+        lift += rise * dt
+        if (lift <= 0) lift = rise = 0
+      }
+      p.y = ground(p.x, p.z) + lift
+      for (const [i, g] of gems.entries()) {
+        const near = landing === 1 && Math.hypot(g.group.position.x - p.x, g.group.position.z - p.z) < 2.4
+        // Asks once, and asks again later if the answer never came.
+        if (near && !g.taken && g.asked == null) { g.asked = time; hooks.onGem?.(i) }
+        if (g.asked != null && time - g.asked > 5) g.asked = null
+        g.group.visible = !g.taken && g.asked == null
+        if (g.group.visible) { g.stone.rotation.y = time * 1.5 + i; g.stone.position.y = Math.sin(time * 2 + i) * 0.25 }
+      }
       explorer.rotation.y += Math.atan2(Math.sin(heading - explorer.rotation.y), Math.cos(heading - explorer.rotation.y)) * Math.min(1, dt * 9)
       explorer.userData.legs.forEach((l, i) => { l.rotation.x = moving ? Math.sin(stride + i * Math.PI) * 0.7 : 0 })
       side.set(Math.cos(explorer.rotation.y) * 0.8, 1.95 + Math.sin(time * 2.2) * 0.12, -Math.sin(explorer.rotation.y) * 0.8).add(p)
@@ -333,9 +389,11 @@ export function createSurface(canvas, planet, sunColour, siblings = []) {
       controls.update(dt)
       const low = (cloudy ? 0 : ground(camera.position.x, camera.position.z)) + 0.7
       if (camera.position.y < low) camera.position.y = low
+      sun.castShadow = quality.shadows
       sun.position.copy(controls.target).addScaledVector(SUN, 90)
       sun.target.position.copy(controls.target)
       sky.position.copy(camera.position)
+      tend?.(camera.position)
       if (motes) {
         const a = motes.geometry.attributes.position
         for (let i = 0; i < a.count; i++) {

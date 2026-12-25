@@ -2,7 +2,9 @@
 // serves the game and the companion app, holds the shared universe, and drives the body.
 import http from 'node:http'
 import net from 'node:net'
-import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
+import { readFile, writeFile, rename, mkdir, stat } from 'node:fs/promises'
+import { gzip } from 'node:zlib'
+import { promisify } from 'node:util'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -11,6 +13,9 @@ import { WebSocketServer } from 'ws'
 import { Universe } from '../src/shared/universe.js'
 import { createBody } from './body.mjs'
 
+const squash = promisify(gzip)
+// Text and the star map shrink well. Fonts are already packed.
+const SQUASHED = new Set(['.html', '.js', '.css', '.json', '.svg', '.bin'])
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml', '.bin': 'application/octet-stream' }
 
@@ -48,6 +53,21 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   }
   const saver = setInterval(save, 3000)
 
+  // Files are read and squashed once, then served from memory until they change on disk.
+  const files = new Map()
+  async function load(target) {
+    const info = await stat(target)
+    if (!info.isFile()) throw new Error('not a file')
+    const tag = `"${info.size.toString(36)}-${Math.round(info.mtimeMs).toString(36)}"`
+    let hit = files.get(target)
+    if (hit?.tag !== tag) {
+      const body = await readFile(target)
+      hit = { tag, body, zipped: SQUASHED.has(path.extname(target)) && body.length > 1024 ? await squash(body) : null }
+      files.set(target, hit)
+    }
+    return hit
+  }
+
   const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405).end()
     let name
@@ -57,8 +77,13 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     const target = path.normalize(path.join(dist, name))
     if (!target.startsWith(dist + path.sep) || name.includes('\0')) return res.writeHead(403).end()
     try {
-      const body = await readFile(target)
-      res.writeHead(200, { 'content-type': TYPES[path.extname(target)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', 'cache-control': name.startsWith('/assets/') ? 'max-age=31536000, immutable' : 'no-cache' })
+      const hit = await load(target)
+      const head = { 'content-type': TYPES[path.extname(target)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', etag: hit.tag, vary: 'accept-encoding', 'cache-control': name.startsWith('/assets/') ? 'max-age=31536000, immutable' : 'no-cache' }
+      // A browser that already holds this exact file is told so, instead of being sent it again.
+      if (req.headers['if-none-match'] === hit.tag) return res.writeHead(304, head).end()
+      const small = hit.zipped && /\bgzip\b/.test(req.headers['accept-encoding'] ?? '')
+      const body = small ? hit.zipped : hit.body
+      res.writeHead(200, { ...head, 'content-length': body.length, ...(small ? { 'content-encoding': 'gzip' } : {}) })
       res.end(req.method === 'HEAD' ? undefined : body)
     } catch {
       res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found. Run "npm run build" first?')

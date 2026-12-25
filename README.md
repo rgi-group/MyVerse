@@ -4,6 +4,9 @@ A 3D space game for children, with a robot friend called Nova who learns alongsi
 
 - **Explore** a map of 112,390 real stars and 5,027 real planets, then keep going into unmapped space, where stars are imagined and the first person to arrive names them.
 - **Land and walk** across each world: fly down in your ship, tap the ground to walk over hills and around lakes, and scan plants, rocks and crystals to learn what they are.
+- **Hunt for glow gems**: every world hides six, each under a beam of light. The scanner points to the nearest one.
+- **Jump** to feel each world's real gravity: high and slow on Mars, barely off the deck at Jupiter.
+- **Fill the logbook**: 31 missions, 53 facts with quizzes, and 16 badges to earn.
 - **Make life** in the Life Lab: mix a pond, edit DNA letters, let generations adapt to a world, set creatures free and raise babies from two parents.
 - **Build** on any planet with blocks, domes, rockets and telescopes.
 - **Grow Nova.** Nova notices what the child enjoys, picks missions to match, teaches facts and asks about them again days later.
@@ -38,8 +41,15 @@ Every place carries a Real or Imagined tag. A full 1:1 copy of our galaxy is not
 | Positions of nearby galaxies and the galactic centre | The drawn shape of the Milky Way's arms |
 | Sky and ground colours on our own rocky planets, roughly | Plants and crystals on other worlds, and the neighbour planets drawn huge in their skies |
 | | The coloured mist behind each star system. Real space is black |
+| How strongly each world pulls when you jump (a guess where a planet's mass or size is not yet measured) | Glow gems |
 
 The biology is a simplified teaching model. Codons, mutation, inheritance and selection are real ideas; one gene per body part is not how most real traits work.
+
+## Speed
+
+The game watches how smoothly it is running and adjusts itself: on a slower tablet it first draws fewer pixels, then drops shadows and thins the grass. Far-away trees are drawn more simply and grass is only drawn near the explorer. To hold one setting while testing, add `?quality=0` (best) to `?quality=4` (fastest) to the address.
+
+The base station sends the game compressed and keeps it in memory, and a browser that already has the star map is not sent it again.
 
 ## Children's privacy
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { quality } from './quality.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { rng } from '../shared/rng.js'
 import { makeName } from '../shared/names.js'
@@ -88,10 +89,10 @@ function part(geo, colour, x, y, z, sx = 1, sy = 1, sz = 1, tilt = 0, turn = 0) 
 }
 const dark = (c, k = 0.45) => c.clone().multiplyScalar(k)
 const SHAPES = {
-  tree: (c) => [part(new THREE.CylinderGeometry(0.16, 0.3, 3, 7), dark(c[2]), 0, 1.5, 0), part(new THREE.IcosahedronGeometry(1.25, 1), c[0], 0, 3.6, 0, 1, 0.85, 1),
-    part(new THREE.IcosahedronGeometry(0.8, 1), c[0].clone().offsetHSL(0.03, 0, 0.08), 0.9, 2.9, 0.3), part(new THREE.IcosahedronGeometry(0.7, 1), c[0].clone().offsetHSL(-0.03, 0, -0.06), -0.8, 3, -0.4)],
-  cap: (c) => [part(new THREE.CylinderGeometry(0.1, 0.2, 2.6, 6), c[1].clone().lerp(new THREE.Color('#fff'), 0.6), 0, 1.3, 0), part(new THREE.ConeGeometry(1.5, 0.7, 9), c[1], 0, 2.9, 0),
-    part(new THREE.SphereGeometry(0.22, 8, 6), '#ffffff', 0, 2.5, 0)],
+  tree: (c, far) => [part(new THREE.CylinderGeometry(0.16, 0.3, 3, far ? 4 : 7, 1, true), dark(c[2]), 0, 1.5, 0), part(new THREE.IcosahedronGeometry(1.25, far ? 0 : 1), c[0], 0, 3.6, 0, 1, 0.85, 1),
+    part(new THREE.IcosahedronGeometry(0.8, far ? 0 : 1), c[0].clone().offsetHSL(0.03, 0, 0.08), 0.9, 2.9, 0.3), part(new THREE.IcosahedronGeometry(0.7, far ? 0 : 1), c[0].clone().offsetHSL(-0.03, 0, -0.06), -0.8, 3, -0.4)],
+  cap: (c, far) => [part(new THREE.CylinderGeometry(0.1, 0.2, 2.6, far ? 4 : 6, 1, true), c[1].clone().lerp(new THREE.Color('#fff'), 0.6), 0, 1.3, 0), part(new THREE.ConeGeometry(1.5, 0.7, far ? 6 : 9), c[1], 0, 2.9, 0),
+    ...(far ? [] : [part(new THREE.SphereGeometry(0.22, 6, 4), '#ffffff', 0, 2.5, 0)])],
   tuft: (c) => [0, 1, 2, 3, 4].map((i) => part(new THREE.ConeGeometry(0.07, 0.9, 4, 1, true), i % 2 ? c[2] : c[2].clone().offsetHSL(0.04, 0, 0.1), Math.cos(i * 1.26) * 0.12, 0.4, Math.sin(i * 1.26) * 0.12, 1, 1, 1, 0.35, i * 1.26)),
   crystal: (c) => [part(new THREE.ConeGeometry(0.45, 2.6, 5), c, 0, 1.3, 0), part(new THREE.ConeGeometry(0.3, 1.6, 5), c.clone().offsetHSL(0.04, 0, 0.1), 0.45, 0.7, 0.1, 1, 1, 1, 0.5, 1),
     part(new THREE.ConeGeometry(0.25, 1.3, 5), c.clone().offsetHSL(-0.04, 0, -0.08), -0.35, 0.55, -0.2, 1, 1, 1, 0.55, 4)],
@@ -103,8 +104,9 @@ const FACTS = {
 }
 
 // Scatters the scenery, and remembers what each kind is so the scanner can name it.
+const SQUARE = 80
 export function scatter(planet, look, height, waterLevel) {
-  const r = rng(`grow:${planet.id}`), group = new THREE.Group(), finds = []
+  const r = rng(`grow:${planet.id}`), group = new THREE.Group(), finds = [], patches = []
   const stone = look.ground.clone().offsetHSL(0, -0.1, -0.12)
   const kinds = [
     ['rock', 150, stone, look.real ? 'rock' : 'stone', FACTS[planet.id] ?? 'Rocks are made of minerals, on every rocky world.', look.real, 1],
@@ -114,26 +116,51 @@ export function scatter(planet, look, height, waterLevel) {
     ['tuft', Math.round(700 * look.plants), look.flora, 'grass', 'Grass bends in wind instead of breaking.', planet.id === 'sol:Earth', 0],
   ]
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0)
-  for (const [shape, count, colour, label, fact, real, listed] of kinds) {
+  for (const [shape, wanted, colour, label, fact, real, listed] of kinds) {
+    // Slower devices get thinner grass.
+    const count = shape === 'tuft' && quality.level >= 3 ? Math.round(wanted / 2) : wanted
     if (!count) continue
-    const geo = mergeGeometries(SHAPES[shape](colour))
-    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: shape === 'crystal' ? 0.25 : 0.9, ...(shape === 'crystal' ? { emissive: look.crystal, emissiveIntensity: 0.35 } : {}) }), count)
+    const geo = mergeGeometries(SHAPES[shape](colour)), simple = shape === 'tree' || shape === 'cap' ? mergeGeometries(SHAPES[shape](colour, true)) : null
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: shape === 'crystal' ? 0.25 : 0.9, ...(shape === 'crystal' ? { emissive: look.crystal, emissiveIntensity: 0.35 } : {}) })
     const name = real ? label[0].toUpperCase() + label.slice(1) : `${makeName(`${planet.id}:${shape}`)} ${label}`
+    // The land is cut into squares, so only what is in view and close enough gets drawn.
+    const squares = new Map()
     let n = 0
     for (let tries = 0; n < count && tries < count * 6; tries++) {
       const a = r() * 6.2832, d = 22 + r() ** 1.6 * 310, x = Math.cos(a) * d, z = Math.sin(a) * d, y = height(x, z)
       if (y < waterLevel + 0.25 || (shape !== 'rock' && shape !== 'crystal' && y > 20)) continue
       const s = shape === 'rock' ? 0.3 + r() ** 3 * 3.2 : shape === 'tuft' ? 0.7 + r() * 0.9 : 0.6 + r() * 1.1
       q.setFromAxisAngle(up, r() * 6.2832)
-      mesh.setMatrixAt(n++, m.compose(new THREE.Vector3(x, y - 0.05, z), q, new THREE.Vector3(s, s * (0.8 + r() * 0.5), s)))
-      if (listed) finds.push({ x, y, z, lift: shape === 'rock' ? s * 0.9 : s * 3.6, name, fact, real, kind: shape === 'rock' || shape === 'crystal' ? 'mineral' : 'plant' })
+      const square = `${Math.floor(x / SQUARE)},${Math.floor(z / SQUARE)}`
+      if (!squares.has(square)) squares.set(square, [])
+      squares.get(square).push(m.compose(new THREE.Vector3(x, y - 0.05, z), q, new THREE.Vector3(s, s * (0.8 + r() * 0.5), s)).clone())
+      n++
+      if (listed) finds.push({ x, y, z, lift: shape === 'rock' ? s * 0.9 : s * 3.6, name, fact, real, shape })
     }
-    mesh.count = n
-    mesh.castShadow = shape !== 'tuft'
-    mesh.receiveShadow = true
-    group.add(mesh)
+    for (const [square, list] of squares) {
+      const make = (g) => {
+        const mesh = new THREE.InstancedMesh(g, material, list.length)
+        list.forEach((matrix, i) => mesh.setMatrixAt(i, matrix))
+        mesh.computeBoundingSphere()
+        mesh.castShadow = shape !== 'tuft'
+        mesh.receiveShadow = true
+        group.add(mesh)
+        return mesh
+      }
+      const [i, k] = square.split(',').map(Number)
+      // Grass is only drawn close by. Trees far away are drawn with fewer corners.
+      patches.push({ x: (i + 0.5) * SQUARE, z: (k + 0.5) * SQUARE, near: make(geo), far: simple && make(simple), reach: shape === 'tuft' ? 110 : 440 })
+    }
   }
-  return { group, finds }
+  // Call every frame with the place the camera is looking from.
+  const tend = (eye) => {
+    for (const p of patches) {
+      const d = Math.hypot(p.x - eye.x, p.z - eye.z) - SQUARE * 0.71
+      p.near.visible = d < (p.far ? 90 : p.reach)
+      if (p.far) p.far.visible = !p.near.visible && d < p.reach
+    }
+  }
+  return { group, finds, tend }
 }
 
 function solid(geo, color, extra = {}) {

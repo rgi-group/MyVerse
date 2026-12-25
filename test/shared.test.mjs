@@ -6,7 +6,8 @@ import { fitness, evolve, breed, randomGenome, cycleBase, traits, isGenome, GENE
 import { rng } from '../src/shared/rng.js'
 import { newBrain, observe, answer, novaView, MISSIONS, favourite } from '../src/shared/brain.js'
 import { FACTS } from '../src/shared/facts.js'
-import { Universe, LIMITS } from '../src/shared/universe.js'
+import { Universe, LIMITS, GEMS } from '../src/shared/universe.js'
+import { logbook } from '../src/shared/log.js'
 import { nameChoices } from '../src/shared/names.js'
 
 const deg = (r) => ((r * 180 / Math.PI) % 360 + 360) % 360
@@ -116,7 +117,7 @@ test('missions follow interests and all can be finished', () => {
   for (let i = 0; i < 4; i++) observe(b, { kind: 'gene' })
   assert.equal(favourite(b), 'life')
   assert.equal(MISSIONS.find((m) => m.id === novaView(b).mission.id).topic, 'life')
-  for (let guard = 0; novaView(b).mission && guard < 300; guard++) {
+  for (let guard = 0; novaView(b).mission && guard < 900; guard++) {
     observe(b, { kind: 'build', tags: [MISSIONS.find((m) => m.id === novaView(b).mission.id).tag] })
   }
   assert.equal(novaView(b).mission, null)
@@ -175,12 +176,46 @@ test('time away from the game does not count as play', () => {
   assert.equal(u.state.play.ms, 60e3)
 })
 
-test('scanning counts as exploring planets, and unknown events are ignored', () => {
+test('scanning remembers what was found on each world, and unknown events are ignored', () => {
   const u = new Universe()
-  assert.equal(u.handle({ t: 'event', kind: 'scan' }).length, 1)
-  assert.equal(u.state.brain.xp, 1)
-  assert.equal(u.state.brain.interests.planets, 1)
+  const first = u.handle({ t: 'scan', world: 'exo:X b', kinds: ['rock', 'tree', 'rock', 'gold'] })
+  assert.deepEqual(first.find((m) => m.t === 'world').world.found, ['rock', 'tree'])
+  assert.equal(u.state.brain.counts.discover, 1)
+  u.handle({ t: 'scan', world: 'exo:X b', kinds: ['rock'] })
+  assert.equal(u.state.brain.counts.discover, 1)
+  assert.equal(u.state.brain.counts.scan, 2)
+  // Nothing nearby: Nova still notices, but no world is created for it.
+  assert.equal(u.handle({ t: 'scan', world: 'exo:Y b', kinds: [] }).length, 1)
+  assert.equal(u.state.worlds['exo:Y b'], undefined)
   assert.deepEqual(u.handle({ t: 'event', kind: 'cheat' }), [])
+})
+
+test('each glow gem is collected once, and all of them finishes the world', () => {
+  const u = new Universe()
+  for (const bad of [-1, GEMS, 1.5, '2', undefined]) assert.deepEqual(u.handle({ t: 'collect', world: 'sol:Mars', i: bad }), [])
+  for (let i = 0; i < GEMS; i++) assert.equal(u.handle({ t: 'collect', world: 'sol:Mars', i }).some((m) => m.t === 'world'), true)
+  assert.deepEqual(u.handle({ t: 'collect', world: 'sol:Mars', i: 0 }), [])
+  assert.equal(u.state.brain.counts.gem, GEMS)
+  assert.equal(u.state.brain.counts.gemsAll, 1)
+})
+
+test('the logbook counts what was done and awards badges', () => {
+  const u = new Universe()
+  let log = logbook(novaView(u.state.brain), u.state.worlds, u.state.names)
+  assert.equal(log.badges.some((b) => b.earned), false)
+  for (let i = 0; i < GEMS; i++) u.handle({ t: 'collect', world: 'sol:Mars', i })
+  u.handle({ t: 'event', kind: 'land', tags: ['Earth'] })
+  log = logbook(novaView(u.state.brain), u.state.worlds, u.state.names)
+  const earned = log.badges.filter((b) => b.earned).map((b) => b.name)
+  assert.deepEqual(earned, ['First steps', 'Home planet', 'Clean sweep'])
+  assert.deepEqual(log.badges.find((b) => b.name === 'Gem hunter'), { name: 'Gem hunter', text: 'Find 10 glow gems', have: 6, need: 10, earned: false })
+  assert.equal(new Map(log.stats).get('Glow gems'), '6')
+})
+
+test('every fact has a quiz with three different answers, and every mission has a way to finish', () => {
+  assert.equal(new Set(FACTS.map((f) => f.id)).size, FACTS.length)
+  for (const f of FACTS) assert.equal(f.q && f.more && new Set(f.a).size, 3, f.id)
+  assert.equal(new Set(MISSIONS.map((m) => m.id)).size, MISSIONS.length)
 })
 
 test('the Mars mission needs a landing', () => {

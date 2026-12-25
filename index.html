@@ -18,6 +18,7 @@
   <button id="back" class="white" hidden></button>
   <div id="place"><h1 id="title">MyVerse</h1><p id="sub">Loading the real stars</p></div>
   <button id="goto" class="yellow" hidden>Go to</button>
+  <button id="log" class="white" hidden>Logbook</button>
 </header>
 
 <section id="nova" aria-live="polite">
@@ -37,6 +38,11 @@
   <input id="search" type="search" placeholder="Search for a star or planet" autocomplete="off" aria-label="Search for a star or planet">
   <div id="results"></div>
   <p id="about" class="small"></p>
+</dialog>
+<dialog id="logbook">
+  <form method="dialog"><h2>Explorer's logbook</h2><button class="white">Close</button></form>
+  <div id="logstats"></div>
+  <div id="badges"></div>
 </dialog>
 <script type="module" src="/src/game/main.js"></script>
 </body>
