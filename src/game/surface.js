@@ -207,6 +207,8 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
   const keys = new Set()
   const typing = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) || document.querySelector('dialog[open]')
   const onKey = (e) => {
+    // Keys do nothing while the player is somewhere else, such as the Life Lab.
+    if (!controls.enabled) { keys.clear(); return }
     if (e.code === 'Space' && e.type === 'keydown' && !typing() && document.activeElement?.tagName !== 'BUTTON') { e.preventDefault(); if (!e.repeat && jump()) hooks.onJump?.() }
     if (e.type === 'keyup' || typing()) keys.delete(e.code); else if (/^(Arrow|Key[WASD]$)/.test(e.code)) { keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault() }
   }
@@ -349,8 +351,9 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
         stride += dt * 11
       }
       if (rise || lift > 0) {
+        // The exact arc for this step, so a slow frame cannot swallow a jump on a heavy world.
+        lift += rise * dt - pull * dt * dt / 2
         rise -= pull * dt
-        lift += rise * dt
         if (lift <= 0) lift = rise = 0
       }
       p.y = ground(p.x, p.z) + lift

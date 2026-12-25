@@ -38,7 +38,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   const universe = new Universe(saved)
 
   // save() resolves to whether everything so far is on disk.
-  let dirty = false, writing = Promise.resolve(true), healthy = true
+  let dirty = false, writing = Promise.resolve(true), healthy = true, owed = null, resets = 0
   const save = () => {
     if (!dirty) return writing
     dirty = false
@@ -48,7 +48,12 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       await rename(`${file}.tmp`, file) // atomic, so pulling the plug cannot leave half a file
       return true
     }).catch((e) => { dirty = true; log(`Could not save: ${e.message}`); return false })
-      .then((ok) => { if (ok !== healthy) { healthy = ok; broadcast({ t: 'saved', ok }) } return ok })
+      .then((ok) => {
+        if (ok !== healthy) { healthy = ok; broadcast({ t: 'saved', ok }) }
+        // A settings change whose own save failed is told once a later save has it on disk.
+        if (ok && owed) { broadcast(owed); owed = null }
+        return ok
+      })
     return writing
   }
   const saver = setInterval(save, 3000)
@@ -118,8 +123,16 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     for (const m of out) {
       // The body obeys at once, but a setting is only shown as changed after it is on disk,
       // so "motion off" on the phone is still off after a power cut.
-      if (m.t === 'settings') save().then(() => broadcast(m))
-      else broadcast(m)
+      if (m.t === 'settings') {
+        // A copy, so a later change cannot alter what this save is reported to hold.
+        const copy = structuredClone(m), era = resets
+        owed = null
+        save().then((ok) => { if (era !== resets) return; if (ok) broadcast(copy); else owed = copy })
+      } else {
+        // Starting over replaces the settings, so older settings news must not arrive after it.
+        if (m.t === 'state') { resets++; owed = null }
+        broadcast(m)
+      }
       if (m.t === 'nova') body.react(m, universe.state.settings)
       if (m.t === 'settings' || m.t === 'state') body.settings(universe.state.settings)
     }
@@ -139,7 +152,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     })
     ws.send(JSON.stringify(universe.snapshot()))
     ws.send(JSON.stringify({ t: 'body', connected: body.connected() }))
-    if (!healthy) ws.send(JSON.stringify({ t: 'saved', ok: false }))
+    ws.send(JSON.stringify({ t: 'saved', ok: healthy }))
   })
   const heartbeat = setInterval(() => {
     for (const c of wss.clients) {

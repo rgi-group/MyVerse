@@ -21,6 +21,7 @@ function connect(port, origin = `http://localhost:${port}`, host = `localhost:${
   const ws = new WebSocket(`ws://localhost:${port}/ws`, { headers: { origin, host } })
   const seen = [], waiting = []
   ws.on('message', (d) => { seen.push(JSON.parse(d)); for (const w of waiting) w() })
+  ws.seen = seen
   ws.until = (f) => new Promise((ok) => { const w = () => { const m = seen.find(f); if (m) ok(m) }; waiting.push(w); w() })
   return ws
 }
@@ -93,7 +94,12 @@ test('a save that fails is reported, not hidden', async () => {
   await phone.until((m) => m.t === 'state')
   await rm(dir, { recursive: true })
   phone.send(JSON.stringify({ t: 'settings', motion: false }))
-  assert.equal((await phone.until((m) => m.t === 'saved')).ok, false)
+  // Everyone is told the save is healthy when they connect, then told when it stops being so.
+  await phone.until((m) => m.t === 'saved' && !m.ok)
+  // The setting was not saved, so nobody is told that it changed.
+  const late = connect(app.port)
+  assert.equal((await late.until((m) => m.t === 'saved')).ok, false)
+  assert.equal(phone.seen.some((m) => m.t === 'settings'), false)
   await assert.rejects(app.close(), /could not be saved/i)
 })
 

@@ -37,7 +37,7 @@ export class Universe {
   }
 
   world(id) {
-    return this.state.worlds[id] ?? { creatures: [], blocks: [] }
+    return this.stored(id) ?? { creatures: [], blocks: [] }
   }
 
   // Returns the messages to broadcast. Anything malformed is ignored and returns [].
@@ -111,11 +111,11 @@ export class Universe {
           w.found = [...(w.found ?? []), ...fresh]
           out.push({ t: 'world', id: msg.world, world: w })
         }
-        feel({ kind: 'scan', tags: fresh.length ? ['discover'] : [] })
+        feel({ kind: 'scan', tags: fresh.length ? ['discover'] : [], times: fresh.length })
         break
       }
       case 'unbuild': {
-        const w = this.state.worlds[msg.world]
+        const w = this.stored(msg.world)
         const i = w ? w.blocks.findIndex((b) => b.x === msg.x && b.y === msg.y && b.z === msg.z) : -1
         if (i < 0) return []
         w.blocks.splice(i, 1)
@@ -143,10 +143,15 @@ export class Universe {
     return out
   }
 
+  // Only a world really stored here, never something every object has, such as "constructor".
+  stored(id) {
+    return typeof id === 'string' && Object.hasOwn(this.state.worlds, id) ? this.state.worlds[id] : undefined
+  }
+
   edit(id) {
     if (!isId(id)) return null
     const { worlds } = this.state
-    if (!worlds[id]) {
+    if (!Object.hasOwn(worlds, id)) {
       if (Object.keys(worlds).length >= LIMITS.worlds) return null
       worlds[id] = { creatures: [], blocks: [] }
     }
@@ -156,11 +161,12 @@ export class Universe {
   // Counts active play and has Nova get sleepy once when the grown-up's limit is reached.
   tick(now) {
     const { play, settings, brain } = this.state
-    if (play.day !== dayOf(now)) Object.assign(play, { day: dayOf(now), ms: 0, last: now, told: false })
+    if (now > play.last && play.day !== dayOf(now)) Object.assign(play, { day: dayOf(now), ms: 0, last: now, told: false })
     // The game reports in every 30 seconds while someone plays, so a longer gap was a break.
+    // An older action redone later must not wind the clock back, or play would be counted twice.
     const gap = now - play.last
     if (gap > 0 && gap <= 60e3) play.ms += gap
-    play.last = now
+    if (gap > 0) play.last = now
     if (!settings.playMinutes || play.told || play.ms < settings.playMinutes * 60e3) return []
     play.told = true
     brain.mood = 'sleepy'

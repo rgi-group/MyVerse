@@ -50,6 +50,14 @@ function showNova(n, say) {
     ? [el('b', { textContent: 'Mission ' }), n.mission.text + (n.mission.need > 1 ? ` (${n.mission.have} of ${n.mission.need})` : '')]
     : ['Every mission is done. The universe is yours!']))
 }
+// A creature leaves the lab only once the universe has really taken it in. The news can come
+// on its own or, after a dropped connection, inside the whole state.
+function freed(w) {
+  if (!(view === 'lab' && release && draft?.genome === release.genome && w.creatures.some((c) => c.genome === release.genome && !release.before.has(c.id)))) return false
+  draft = release = null
+  setView('surface')
+  return true
+}
 const link = connect((m) => {
   if (m.t === 'state') {
     Object.assign(state, { names: m.names, worlds: m.worlds, settings: m.settings, nova: m.nova })
@@ -57,6 +65,7 @@ const link = connect((m) => {
     showNova(m.nova, m.quiz ? `Do you remember? ${m.quiz.q}` : m.nova.facts ? `Welcome back, ${m.settings.nickname}! Where shall we go?` : 'Hello! I am Nova. Tap a star and let us fly!')
     showQuiz(m.quiz)
     surface?.sync(world())
+    freed(world())
     if (parents) parents = []
     if (view !== 'loading' && !galaxy.flying()) refresh()
   } else if (m.t === 'nova') {
@@ -66,6 +75,8 @@ const link = connect((m) => {
     showQuiz(m.quiz)
     // When the robot is connected it does the talking.
     if (m.say && touched && state.settings.voice && !state.body) speak(m.say)
+  } else if (m.t === 'saved') {
+    $('unsaved').hidden = m.ok
   } else if (m.t === 'named') {
     state.names[m.id] = m.name
     if (here?.id === m.id || chosen?.id === m.id) refresh()
@@ -77,11 +88,7 @@ const link = connect((m) => {
     else if (m.world.creatures.length > was.creatures.length) play('life')
     else if (m.world.blocks.length !== was.blocks.length) play(m.world.blocks.length > was.blocks.length ? 'build' : 'remove')
     surface?.sync(m.world)
-    // A creature leaves the lab only once the universe has really taken it in.
-    if (view === 'lab' && release && draft?.genome === release.genome && m.world.creatures.some((c) => c.genome === release.genome && !release.before.has(c.id))) {
-      draft = release = null
-      setView('surface')
-    } else if (view === 'surface') drawTools()
+    if (!freed(m.world) && view === 'surface') drawTools()
   } else if (m.t === 'settings') {
     state.settings = m.settings
     setSound(m.settings.sound !== false)

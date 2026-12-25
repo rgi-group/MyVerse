@@ -180,9 +180,9 @@ test('scanning remembers what was found on each world, and unknown events are ig
   const u = new Universe()
   const first = u.handle({ t: 'scan', world: 'exo:X b', kinds: ['rock', 'tree', 'rock', 'gold'] })
   assert.deepEqual(first.find((m) => m.t === 'world').world.found, ['rock', 'tree'])
-  assert.equal(u.state.brain.counts.discover, 1)
+  assert.equal(u.state.brain.counts.discover, 2) // one for each new kind
   u.handle({ t: 'scan', world: 'exo:X b', kinds: ['rock'] })
-  assert.equal(u.state.brain.counts.discover, 1)
+  assert.equal(u.state.brain.counts.discover, 2)
   assert.equal(u.state.brain.counts.scan, 2)
   // Nothing nearby: Nova still notices, but no world is created for it.
   assert.equal(u.handle({ t: 'scan', world: 'exo:Y b', kinds: [] }).length, 1)
@@ -249,4 +249,31 @@ test('our own moons can be landed on and keep a dome', async () => {
   u.handle({ t: 'event', kind: 'land', name: 'The Moon', tags: ['Moon', 'rock'] })
   const { logbook } = await import('../src/shared/log.js')
   assert.ok(logbook(novaView(u.state.brain), u.state.worlds, u.state.names).badges.find((b) => b.name === 'Moon walker').earned)
+})
+
+test('a world id that every object has cannot reach the built-in of that name', () => {
+  const u = new Universe()
+  assert.deepEqual(u.handle({ t: 'unbuild', world: 'constructor', x: 0, y: 0, z: 0 }), [])
+  const [m] = u.handle({ t: 'collect', world: 'constructor', i: 0 })
+  assert.deepEqual(m.world, { creatures: [], blocks: [], gems: [0] })
+  assert.ok(Object.hasOwn(u.state.worlds, 'constructor'))
+  assert.equal(typeof Object.prototype.constructor.gems, 'undefined')
+})
+
+test('one scan that finds three new kinds counts three times', () => {
+  const u = new Universe()
+  u.handle({ t: 'scan', world: 'w', kinds: ['rock', 'crystal', 'tree'] })
+  assert.equal(u.state.brain.counts.discover, 3)
+  assert.equal(u.state.brain.counts.scan, 1)
+  u.handle({ t: 'scan', world: 'w', kinds: ['rock'] })
+  assert.equal(u.state.brain.counts.discover, 3)
+})
+
+test('redoing an older action does not count play time twice', () => {
+  const u = new Universe(), t0 = Date.UTC(2026, 0, 5, 12)
+  u.handle({ t: 'active' }, t0)
+  u.handle({ t: 'active' }, t0 + 60e3)
+  u.handle({ t: 'build', world: 'w', kind: 'red', x: 0, y: 0, z: 0 }, t0 + 30e3) // redone late
+  u.handle({ t: 'active' }, t0 + 90e3)
+  assert.equal(u.state.play.ms, 90e3)
 })

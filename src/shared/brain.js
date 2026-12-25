@@ -114,7 +114,8 @@ export function observe(brain, event, now = Date.now(), r = Math.random) {
   }
   const tags = [...new Set([event.kind, ...(event.tags ?? [])])]
   if (event.kind === 'land') tags.push(...tags.slice(1).map((t) => `land:${t}`))
-  for (const t of tags) brain.counts[t] = (brain.counts[t] ?? 0) + 1
+  // times lets one event stand for several finds, such as a scan that spots three new kinds.
+  for (const t of tags) brain.counts[t] = (brain.counts[t] ?? 0) + (t === event.kind ? 1 : Math.max(1, Math.min(8, event.times ?? 1)))
 
   const say = []
   let mood = 'happy'
