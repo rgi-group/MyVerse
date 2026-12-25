@@ -14,9 +14,13 @@ The Raspberry Pi runs the game server and Nova's brain. The Arduino handles move
 | 4 × MG90S micro servos | Head turn, head tilt, two arms |
 | 16 WS2812B LEDs | Two groups of 4 for the eyes, 8 for the heart, chained in that order |
 | 2 × TTP223 touch pads | Work through a thin printed wall |
-| 5 V, 4 A regulated supply for servos and LEDs | Separate from the Pi's supply |
-| Small USB or HDMI speaker | Pi 5 has no headphone socket |
-| 470 Ω resistor, 1 kΩ resistor, 1000 µF 10 V capacitor, 4 A fuse | |
+| 5 V, 3 A USB-C supply for servos and LEDs, safety-marked and short-circuit protected | Separate from the Pi's supply |
+| USB-C power-only inlet board (5 V only) | In place of a barrel socket, which would also fit 9, 12 and 19 V adapters |
+| Small USB speaker with no battery inside | Pi 5 has no headphone socket. Many small speakers hide a lithium cell: avoid those |
+| 470 Ω resistor, 1 kΩ resistor, 1000 µF 16 V capacitor | |
+| 2.5 A fuse and 1 A fuse, each in an insulated in-line holder | A 4 A fuse on a 4 A supply would probably never blow |
+| 0.5 mm² wire for the servo feed, heat-shrink, braided sleeve for the neck wires | |
+| 18 × M12 steel washers (37 × 3 mm) | Ballast in the foot, so Nova is harder to tip |
 
 ## Wiring
 
@@ -25,14 +29,20 @@ The Raspberry Pi runs the game server and Nova's brain. The Arduino handles move
 | Nano USB | Pi USB (power and data) |
 | Nano A4 / A5 | PCA9685 SDA / SCL |
 | Nano D7 | PCA9685 OE, with 1 kΩ from OE to 5 V so servos stay limp during start-up |
-| Nano 5V | PCA9685 VCC, touch pad VCC |
+| Nano 5V | PCA9685 VCC |
 | Nano D6 | 470 Ω, then first LED data in |
 | Nano D2 / D3 | Head / tummy touch pad signal |
-| Servo supply 5 V, through the fuse | PCA9685 V+ and LED 5 V, with the capacitor across them |
+| Inlet 5 V, split within 5 cm of the inlet into the two fuse holders | 2.5 A fuse, then 0.5 mm² wire to PCA9685 V+ with the capacitor across it. 1 A fuse, then LED 5 V and touch pad VCC |
 | **All grounds** | **Joined together** |
 | PCA9685 channels 0, 1, 2, 3 | Head turn, head tilt, left arm, right arm |
 
 Never power servos from the Pi or the Nano.
+
+## The printed body
+
+The printable body is a separate 3D design: <https://claude.ai/artifact/K82xgNaQP2R75de8UXmVJm> (private to the owner unless shared). It has the print files, the list of what to buy and step-by-step assembly. It is about 215 mm tall and 1.2 kg with ballast, printed in PETG with a TPU antenna, and needs a 180 × 180 mm bed.
+
+Nothing has been printed or tested yet. The servo pockets, screw sizes and the inlet board's size are guesses, so print one arm and the neck post first. Have someone who knows electronics check the wiring before first power-up, and someone qualified check the whole design before a child uses it.
 
 ## Arduino
 
@@ -103,5 +113,7 @@ WantedBy=multi-user.target
 
 - An adult builds it. Small parts, magnets and wires stay inside a screwed case.
 - Leave no gap a finger can enter where head or arms move.
+- The servos let go 20 seconds after the last mood, speech or touch, so one held still by a hand should not heat up for long. This change has not been compiled or run yet.
+- Do not leave Nova powered with nobody around, and keep drinks away from it.
 - Use a mains supply at first. Do not add a lithium battery without a protected pack and charger.
 - This is a home project. Selling or giving it away as a toy needs safety testing (for example CPSIA and ASTM F963 in the US, EN 71 and CE in Europe).

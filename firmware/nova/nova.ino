@@ -12,6 +12,7 @@ const uint8_t PIN_LEDS = 6, PIN_SERVO_OFF = 7, PIN_TOUCH_HEAD = 2, PIN_TOUCH_TUM
 const uint8_t EYE_L = 0, EYE_R = 4, EYE_LEDS = 4, HEART = 8, HEART_LEDS = 8, LEDS = 16;
 const uint8_t BRIGHTNESS = 60;             // of 255: gentle on eyes, and keeps LED current low
 const unsigned long PERMIT_MS = 5000;      // each "E 1" allows movement for this long
+const unsigned long REST_MS = 20000;       // then the servos let go, so one held still by a hand cannot heat up for long
 
 enum { PAN, TILT, ARM_L, ARM_R, SERVOS };
 // Mechanical limits in degrees. Tighten these to suit your print before the first power-up.
@@ -29,7 +30,7 @@ Adafruit_NeoPixel leds(LEDS, PIN_LEDS, NEO_GRB + NEO_KHZ800);
 Mood mood = HAPPY;
 bool enabled = false, speaking = false, relaxed = true;
 float now_deg[SERVOS] = {90, 90, 90, 90};
-unsigned long allowed = 0, tick = 0;
+unsigned long allowed = 0, tick = 0, stirred = 0;
 char line[24];
 uint8_t len = 0;
 bool overflow = false;
@@ -47,8 +48,8 @@ void drive(uint8_t i, float target) {
 
 void command(char *s) {
   if (s[0] == 'M' && s[1] == ' ') {
-    for (uint8_t i = 0; i < MOODS; i++) if (!strcmp(s + 2, NAMES[i])) mood = (Mood)i;
-  } else if (s[0] == 'S' && s[1] == ' ') speaking = s[2] == '1';
+    for (uint8_t i = 0; i < MOODS; i++) if (!strcmp(s + 2, NAMES[i])) { mood = (Mood)i; stirred = millis(); }
+  } else if (s[0] == 'S' && s[1] == ' ') { speaking = s[2] == '1'; stirred = millis(); }
   else if (s[0] == 'E' && s[1] == ' ') {
     enabled = s[2] == '1';
     allowed = millis();
@@ -77,13 +78,14 @@ void readTouch(unsigned long t) {
     if (is && !was[i] && t - last[i] > 800) {
       Serial.println(i ? F("T tummy") : F("T head"));
       last[i] = t;
+      stirred = t;
     }
     was[i] = is;
   }
 }
 
 void move(unsigned long t) {
-  if (!enabled || t - allowed > PERMIT_MS) {
+  if (!enabled || t - allowed > PERMIT_MS || t - stirred > REST_MS) {
     if (!relaxed) relax();
     return;
   }
