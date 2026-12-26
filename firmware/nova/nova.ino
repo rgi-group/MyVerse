@@ -10,6 +10,10 @@
 
 const uint8_t PIN_LEDS = 6, PIN_SERVO_OFF = 7, PIN_TOUCH_HEAD = 2, PIN_TOUCH_TUMMY = 3;
 const uint8_t EYE_L = 0, EYE_R = 4, EYE_LEDS = 4, HEART = 8, HEART_LEDS = 8, LEDS = 16;
+// Wheels: a TB6612 or DRV8833 style driver. These pins are a first guess for the wheeled body: check docs/robot.md.
+const uint8_t PIN_L_PWM = 9, PIN_L_A = 4, PIN_L_B = 5, PIN_R_PWM = 10, PIN_R_A = 8, PIN_R_B = 11;
+const unsigned long WHEEL_MS = 500;        // each "W" turns the wheels for this long at most
+const uint8_t WHEEL_TOP = 150;             // of 255: a slow walk. Lower it if your robot is quicker
 const uint8_t BRIGHTNESS = 60;             // of 255: gentle on eyes, and keeps LED current low
 const unsigned long PERMIT_MS = 5000;      // each "E 1" allows movement for this long
 const unsigned long REST_MS = 20000;       // then the servos let go, so one held still by a hand cannot heat up for long
@@ -30,7 +34,8 @@ Adafruit_NeoPixel leds(LEDS, PIN_LEDS, NEO_GRB + NEO_KHZ800);
 Mood mood = HAPPY;
 bool enabled = false, speaking = false, relaxed = true;
 float now_deg[SERVOS] = {90, 90, 90, 90};
-unsigned long allowed = 0, tick = 0, stirred = 0;
+unsigned long allowed = 0, tick = 0, stirred = 0, rolled = 0;
+int8_t want_l = 0, want_r = 0;
 char line[24];
 uint8_t len = 0;
 bool overflow = false;
@@ -46,10 +51,27 @@ void drive(uint8_t i, float target) {
   servos.writeMicroseconds(i, 1000 + (int)(now_deg[i] * (1000.0 / 180.0)));
 }
 
+void wheel(uint8_t pwm, uint8_t a, uint8_t b, int8_t v) {
+  digitalWrite(a, v > 0);
+  digitalWrite(b, v < 0);
+  analogWrite(pwm, (uint16_t)abs(v) * WHEEL_TOP / 100);
+}
+void roll(unsigned long t) {
+  bool go = enabled && t - allowed < PERMIT_MS && t - rolled < WHEEL_MS;
+  wheel(PIN_L_PWM, PIN_L_A, PIN_L_B, go ? want_l : 0);
+  wheel(PIN_R_PWM, PIN_R_A, PIN_R_B, go ? want_r : 0);
+}
+
 void command(char *s) {
   if (s[0] == 'M' && s[1] == ' ') {
     for (uint8_t i = 0; i < MOODS; i++) if (!strcmp(s + 2, NAMES[i])) { mood = (Mood)i; stirred = millis(); }
   } else if (s[0] == 'S' && s[1] == ' ') { speaking = s[2] == '1'; stirred = millis(); }
+  else if (s[0] == 'W' && s[1] == ' ') {
+    char *end;
+    long l = strtol(s + 2, &end, 10), r = strtol(end, NULL, 10);
+    want_l = constrain(l, -100, 100); want_r = constrain(r, -100, 100);
+    rolled = millis();
+  }
   else if (s[0] == 'E' && s[1] == ' ') {
     enabled = s[2] == '1';
     allowed = millis();
@@ -125,6 +147,7 @@ void setup() {
   wdt_disable();
   pinMode(PIN_SERVO_OFF, OUTPUT);
   relax();                                 // servos stay limp until the Pi says otherwise
+  for (uint8_t p : {PIN_L_PWM, PIN_L_A, PIN_L_B, PIN_R_PWM, PIN_R_A, PIN_R_B}) { pinMode(p, OUTPUT); digitalWrite(p, LOW); }
   pinMode(PIN_TOUCH_HEAD, INPUT);
   pinMode(PIN_TOUCH_TUMMY, INPUT);
   Serial.begin(9600);
@@ -146,6 +169,7 @@ void loop() {
   if (t - tick < 20) return;
   tick = t;
   readTouch(t);
+  roll(t);
   move(t);
   static uint8_t frame = 0;
   if (++frame % 3 == 0) light(t);          // about 17 frames a second

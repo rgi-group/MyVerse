@@ -4,8 +4,8 @@ import { spawn } from 'node:child_process'
 
 export const MOODS = ['happy', 'curious', 'wow', 'love', 'think', 'sleepy']
 
-export async function createBody({ path, speech, log, onTouch, onStatus, Serial }) {
-  let port = null, ready = false, closed = false, retry = null, talking = null, talkTimer = null, motion = true
+export async function createBody({ path, speech, log, onTouch, onStatus, Serial, tag }) {
+  let port = null, ready = false, closed = false, retry = null, talking = null, talkTimer = null, motion = true, roam = false, following = false, halt = null, heard = null
   const SerialPort = Serial ?? (path ? (await import('serialport').catch(() => null))?.SerialPort : null)
   if (path && !SerialPort) log('The serialport package is not installed, so the robot body is off.')
 
@@ -45,6 +45,22 @@ export async function createBody({ path, speech, log, onTouch, onStatus, Serial 
   // setting also means that one lost line cannot leave the motors on after "motion off".
   const beat = setInterval(allow, 2000)
 
+  // Wheels. Each "W left right" (-100 to 100) keeps them turning for half a second at most,
+  // here and again in the Arduino, so a dropped phone or a lost line stops the robot.
+  const TOP = 60, clamp = (v, m) => Math.max(-m, Math.min(m, Number.isFinite(v) ? v : 0))
+  function wheels(left, right) {
+    clearTimeout(halt)
+    const ok = motion && roam
+    const l = ok ? Math.round(clamp(left, 1) * TOP) : 0, r = ok ? Math.round(clamp(right, 1) * TOP) : 0
+    send(`W ${l} ${r}`)
+    if (l || r) halt = setTimeout(() => send('W 0 0'), 500)
+  }
+  function stop() {
+    clearTimeout(halt); clearTimeout(heard)
+    following = false
+    send('W 0 0')
+  }
+
   function hush() {
     clearTimeout(talkTimer)
     talking?.kill()
@@ -56,7 +72,9 @@ export async function createBody({ path, speech, log, onTouch, onStatus, Serial 
     connected: () => ready,
     settings(s) {
       motion = s.motion
+      roam = s.roam === true
       allow()
+      if (!motion || !roam) stop()
       if (!s.voice) hush()
     },
     react({ mood, say }, settings) {
@@ -71,8 +89,31 @@ export async function createBody({ path, speech, log, onTouch, onStatus, Serial 
         mine.on('close', () => { if (talking === mine) { talking = null; send('S 0') } })
       } else talkTimer = setTimeout(() => send('S 0'), Math.min(8000, 60 * say.length))
     },
+    // From the app's joystick: x is the turn, y is forward, each from -1 to 1. Steering by hand ends following.
+    drive(x, y) {
+      following = false
+      wheels(clamp(y, 1) + clamp(x, 1) * 0.6, clamp(y, 1) - clamp(x, 1) * 0.6)
+    },
+    stop,
+    // Following needs a wrist tag reader, which calls seen() a few times a second. With none it stays off.
+    canFollow: () => !!tag,
+    following: () => following,
+    follow(on) {
+      following = !!on && !!tag && motion && roam
+      if (!following) stop()
+      return following
+    },
+    // Where the tag is: bearing in degrees (0 ahead, positive to the right) and distance in metres.
+    seen(bearing, metres) {
+      if (!following) return
+      clearTimeout(heard)
+      heard = setTimeout(() => send('W 0 0'), 1000) // tag out of range: wait where we are
+      const turn = clamp(bearing / 60, 1), go = metres > 1.5 ? 0.8 : metres > 0.8 ? 0.4 : 0 // stay an arm's length away
+      wheels(go + turn * 0.5, go - turn * 0.5)
+    },
     close() {
       closed = true
+      clearTimeout(halt); clearTimeout(heard)
       clearInterval(beat); clearTimeout(retry)
       hush()
       if (port?.isOpen) port.close()

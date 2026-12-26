@@ -119,7 +119,12 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   }
   // Sound is told at once, so late news of an older save must not switch it back.
   const latestSound = (m) => { m.settings.sound = universe.state.settings.sound; return m }
+  const roamNews = () => ({ t: 'roam', following: body.following(), canFollow: body.canFollow() })
   function apply(msg) {
+    // Driving is not part of the adventure, so it is never stored: after a restart the robot stands still.
+    if (msg?.t === 'drive') return body.drive(Number(msg.x), Number(msg.y))
+    if (msg?.t === 'stop') { body.stop(); return broadcast(roamNews()) }
+    if (msg?.t === 'follow') { body.follow(msg.on === true); return broadcast(roamNews()) }
     const out = universe.handle(msg)
     if (out.length || msg.t === 'active') dirty = true
     for (const m of out) {
@@ -138,7 +143,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
         broadcast(m)
       }
       if (m.t === 'nova') body.react(m, universe.state.settings)
-      if (m.t === 'settings' || m.t === 'state') body.settings(universe.state.settings)
+      if (m.t === 'settings' || m.t === 'state') { body.settings(universe.state.settings); broadcast(roamNews()) }
     }
   }
   body.settings(universe.state.settings)

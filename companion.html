@@ -26,6 +26,18 @@
     <p>To open the settings, what is <b id="sum"></b>?</p>
     <form id="unlock" class="row"><input id="gate-answer" type="number" inputmode="numeric" aria-label="Your answer" style="flex:1 1 120px"><button class="teal">Open</button></form>
   </section>
+  <section id="roam" hidden>
+    <h2>Drive Nova</h2>
+    <p class="small" id="roam-note"></p>
+    <div id="pad" role="group" aria-label="Drive Nova">
+      <button data-x="0" data-y="1" aria-label="Forward">&#9650;</button>
+      <button data-x="-1" data-y="0" aria-label="Turn left">&#9664;</button>
+      <button id="halt" class="teal">Stop</button>
+      <button data-x="1" data-y="0" aria-label="Turn right">&#9654;</button>
+      <button data-x="0" data-y="-1" aria-label="Back">&#9660;</button>
+    </div>
+    <button id="follow" aria-pressed="false">Follow me</button>
+  </section>
   <p id="unsaved" role="alert" hidden>New progress is not being saved right now. The storage may be full.</p>
   <section id="settings" hidden>
     <h2>For grown-ups</h2>
@@ -33,6 +45,7 @@
     <label class="on"><input id="voice" type="checkbox">Nova speaks out loud</label>
     <label class="on"><input id="sound" type="checkbox">Game sounds</label>
     <label class="on"><input id="motion" type="checkbox">Robot may move its head and arms</label>
+    <label class="on"><input id="roam-on" type="checkbox">Robot may drive around (clear the floor and stay nearby)</label>
     <label>Nova gets sleepy after<select id="playMinutes"><option value="0">No limit</option><option value="20">20 minutes a day</option><option value="30">30 minutes a day</option><option value="45">45 minutes a day</option><option value="60">1 hour a day</option></select></label>
     <p class="small" id="where"></p>
     <button id="reset">Start over</button>

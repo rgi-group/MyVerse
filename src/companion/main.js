@@ -3,7 +3,7 @@ import { drawFace, speak } from '../shared/face.js'
 
 const $ = (id) => document.getElementById(id)
 const LIKES = { stars: 'Stars', planets: 'Planets', life: 'Life', build: 'Building' }
-let settings = null, tapped = false, body = false, lost = false, quiz = null
+let settings = null, tapped = false, body = false, lost = false, quiz = null, roam = { following: false, canFollow: false }, held = null
 
 drawFace($('face'))
 const link = connect((m) => {
@@ -27,7 +27,8 @@ const link = connect((m) => {
       showQuiz(quiz)
     }
   }
-  if (m.t === 'body') { body = m.connected; if (body) speak('') }
+  if (m.t === 'body') { body = m.connected; if (body) speak(''); showRoam() }
+  if (m.t === 'roam') { roam = m; showRoam() }
   if (m.t === 'saved') $('unsaved').hidden = m.ok
 })
 
@@ -62,6 +63,8 @@ function showSettings(s) {
   $('sound').checked = s.sound
   if (!s.voice) speak('')
   $('motion').checked = s.motion
+  $('roam-on').checked = s.roam === true
+  showRoam()
   $('playMinutes').value = String(s.playMinutes)
 }
 
@@ -78,9 +81,40 @@ $('nickname').onchange = (e) => link.send({ t: 'settings', nickname: e.target.va
 $('sound').onchange = (e) => link.send({ t: 'settings', sound: e.target.checked })
 $('voice').onchange = (e) => { if (!e.target.checked) speak(''); link.send({ t: 'settings', voice: e.target.checked }) }
 $('motion').onchange = (e) => link.send({ t: 'settings', motion: e.target.checked })
+$('roam-on').onchange = (e) => link.send({ t: 'settings', roam: e.target.checked })
 $('playMinutes').onchange = (e) => link.send({ t: 'settings', playMinutes: Number(e.target.value) })
 let sure = false
 $('reset').onclick = (e) => {
   if (!sure) { sure = true; e.target.textContent = 'Tap again to erase everything'; setTimeout(() => { sure = false; e.target.textContent = 'Start over' }, 4000); return }
   link.send({ t: 'reset' })
 }
+
+// Driving. The robot only moves while a button is held: each message keeps the wheels turning
+// for half a second, so letting go, a locked phone or a lost connection all stop it.
+function showRoam() {
+  const on = body && settings?.roam === true && settings?.motion !== false
+  $('roam').hidden = !on
+  if (!on) letGo()
+  $('follow').hidden = !roam.canFollow
+  $('follow').setAttribute('aria-pressed', String(roam.following))
+  $('follow').textContent = roam.following ? 'Stop following' : 'Follow me'
+  $('roam-note').textContent = roam.following ? 'Nova is following the wrist tag.'
+    : roam.canFollow ? 'Hold an arrow to drive. Let go to stop.' : 'Hold an arrow to drive. Let go to stop. Following needs the wrist tag, which is not set up yet.'
+}
+function letGo() {
+  if (held === null) return
+  clearInterval(held)
+  held = null
+  link.send({ t: 'stop' })
+}
+for (const b of $('pad').querySelectorAll('[data-x]')) {
+  const go = () => link.send({ t: 'drive', x: Number(b.dataset.x), y: Number(b.dataset.y) })
+  b.onpointerdown = (e) => { e.preventDefault(); letGo(); go(); held = setInterval(go, 200) }
+  for (const end of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(end, letGo)
+  // For keyboards and switches: one press is one short step.
+  b.onclick = (e) => { if (e.detail === 0) go() }
+}
+$('halt').onclick = () => { letGo(); link.send({ t: 'stop' }) }
+$('follow').onclick = () => link.send({ t: 'follow', on: !roam.following })
+addEventListener('blur', letGo)
+document.addEventListener('visibilitychange', () => { if (document.hidden) letGo() })

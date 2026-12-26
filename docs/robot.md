@@ -118,3 +118,18 @@ WantedBy=multi-user.target
 - Do not leave Nova powered with nobody around, and keep drinks away from it.
 - Use a mains supply at first. Do not add a lithium battery without a protected pack and charger.
 - This is a home project. Selling or giving it away as a toy needs safety testing (for example CPSIA and ASTM F963 in the US, EN 71 and CE in Europe).
+
+## Driving and following (new wheeled body, not yet built)
+
+The companion app has a "Drive Nova" pad and a "Follow me" button. Both stay hidden until a grown-up ticks
+"Robot may drive around" in the settings, which starts switched off.
+
+- The robot moves only while an arrow is held. The app repeats `{t:'drive', x, y}` five times a second; the Pi turns
+  each into `W left right` (-100 to 100, never above 60) for the Arduino.
+- Three things stop the wheels by themselves: the Pi after half a second without a drive message, the Arduino after
+  half a second without a `W` line, and the Arduino whenever "may move" (`E 1`) is off or five seconds old.
+- Following uses a wrist tag and no camera. The Pi's `body.seen(bearing, metres)` steers toward the tag, stops about
+  an arm's length away, and stops if the tag is silent for a second. **Nothing reads a tag yet**: until a tag reader
+  is chosen and passed to `createBody({ tag })`, the app says following is not set up.
+- Not done: the wheel pins in `firmware/nova/nova.ino` are a first guess, the sketch has not been compiled since
+  this change, and there is no obstacle or stair-edge stop yet. Do not drive it near stairs.

@@ -22,7 +22,7 @@ const dayOf = (now) => { const d = new Date(now); return `${d.getFullYear()}-${d
 
 export const newState = () => ({
   version: 1, brain: newBrain(), names: {}, worlds: {}, nextId: 1,
-  settings: { nickname: 'Explorer', voice: true, sound: true, motion: true, playMinutes: 0 },
+  settings: { nickname: 'Explorer', voice: true, sound: true, motion: true, roam: false, playMinutes: 0 },
   play: { day: '', ms: 0, last: 0, told: false },
 })
 
@@ -133,6 +133,7 @@ export class Universe {
         if (typeof msg.voice === 'boolean') settings.voice = msg.voice
         if (typeof msg.sound === 'boolean') settings.sound = msg.sound
         if (typeof msg.motion === 'boolean') settings.motion = msg.motion
+        if (typeof msg.roam === 'boolean') settings.roam = msg.roam
         if (Number.isFinite(msg.playMinutes)) settings.playMinutes = Math.min(240, Math.max(0, Math.round(msg.playMinutes)))
         return [{ t: 'settings', settings }]
       case 'active': // still playing, for example just looking around
@@ -140,7 +141,7 @@ export class Universe {
       case 'reset':
         // Erases the adventure. What the grown-up switched off stays off.
         this.state = newState()
-        Object.assign(this.state.settings, { voice: settings.voice, sound: settings.sound, motion: settings.motion, playMinutes: settings.playMinutes })
+        Object.assign(this.state.settings, { voice: settings.voice, sound: settings.sound, motion: settings.motion, roam: settings.roam === true, playMinutes: settings.playMinutes })
         return [this.snapshot()]
       default:
         return []

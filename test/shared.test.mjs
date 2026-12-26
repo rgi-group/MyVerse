@@ -234,7 +234,7 @@ test('starting over keeps what the grown-up switched off', () => {
   u.handle({ t: 'settings', voice: false, sound: false, motion: false, playMinutes: 30, nickname: 'Bee' })
   u.handle({ t: 'build', world: 'w', kind: 'red', x: 0, y: 0, z: 0 })
   const [state] = u.handle({ t: 'reset' })
-  assert.deepEqual(state.settings, { nickname: 'Explorer', voice: false, sound: false, motion: false, playMinutes: 30 })
+  assert.deepEqual(state.settings, { nickname: 'Explorer', voice: false, sound: false, motion: false, roam: false, playMinutes: 30 })
   assert.deepEqual(state.worlds, {})
 })
 
@@ -315,4 +315,14 @@ test('an experiment tells the real pull where the game holds gravity back', () =
   assert.match(heavy.result, /only pulls 6 times/)
   const mars = experimentsFor(solarPlanets().find((p) => p.name === 'Mars')).find((e) => e.id === 'jump')
   assert.doesNotMatch(mars.result, /only pulls/)
+})
+
+test('driving is off until a grown-up allows it, and starting over keeps their choice', () => {
+  const u = new Universe()
+  assert.equal(u.state.settings.roam, false)
+  u.handle({ t: 'settings', roam: true })
+  u.handle({ t: 'reset' })
+  assert.equal(u.state.settings.roam, true)
+  u.handle({ t: 'settings', roam: 'yes' })
+  assert.equal(u.state.settings.roam, true)
 })

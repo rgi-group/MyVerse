@@ -162,3 +162,47 @@ test('the body is told again and again whether it may move, and a late open is c
   port.emit('data', Buffer.from('R\nT head\n'))
   assert.deepEqual(sent, [])
 })
+
+test('the wheels turn only when allowed, stop by themselves, and follow only a wrist tag', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const sent = []
+  let port
+  class Serial extends EventEmitter {
+    constructor() { super(); port = this }
+    open(cb) { this.isOpen = true; cb(null) }
+    write(s) { if (s.startsWith('W')) sent.push(s.trim()) }
+    close() { this.isOpen = false }
+  }
+  const make = (tag) => createBody({ path: 'x', Serial, tag, log() {}, onTouch() {}, onStatus() {} })
+  let body = await make()
+  port.emit('data', Buffer.from('R\n'))
+  body.drive(0, 1)
+  assert.deepEqual(sent, ['W 0 0']) // driving is off until a grown-up allows it
+  body.settings({ voice: true, motion: true, roam: true })
+  sent.length = 0
+  body.drive(0, 1)
+  assert.deepEqual(sent, ['W 60 60'])
+  t.mock.timers.tick(600)
+  assert.deepEqual(sent, ['W 60 60', 'W 0 0']) // nobody holding the button
+  body.drive(1, 5)
+  assert.equal(sent.at(-1), 'W 60 24') // never faster than the top speed
+  assert.equal(body.follow(true), false) // no tag reader, so no following
+  body.settings({ voice: true, motion: false, roam: true })
+  assert.equal(sent.at(-1), 'W 0 0')
+  body.close()
+
+  body = await make(true)
+  port.emit('data', Buffer.from('R\n'))
+  body.settings({ voice: true, motion: true, roam: true })
+  assert.equal(body.follow(true), true)
+  sent.length = 0
+  body.seen(0, 3)
+  assert.deepEqual(sent, ['W 48 48'])
+  body.seen(30, 0.5)
+  assert.equal(sent.at(-1), 'W 15 -15') // close enough: turn to face, do not come nearer
+  t.mock.timers.tick(1100)
+  assert.equal(sent.at(-1), 'W 0 0') // the tag went quiet
+  body.drive(0, -1)
+  assert.equal(body.following(), false)
+  body.close()
+})
