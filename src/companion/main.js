@@ -114,8 +114,8 @@ for (const b of $('pad').querySelectorAll('[data-x]')) {
   const go = () => link.send({ t: 'drive', x: Number(b.dataset.x), y: Number(b.dataset.y) })
   b.onpointerdown = (e) => { e.preventDefault(); letGo(); go(); held = setInterval(go, 200) }
   for (const end of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(end, letGo)
-  // For keyboards and switches: one press is one short step.
-  b.onclick = (e) => { if (e.detail === 0) go() }
+  // For keyboards and switches: one press is one short step. It counts as held until the step is over, so leaving the page stops it too.
+  b.onclick = (e) => { if (e.detail === 0) { clearInterval(held); go(); held = setTimeout(() => { held = null }, 600) } }
 }
 $('halt').onclick = () => { letGo(); link.send({ t: 'stop' }) }
 $('follow').onclick = () => link.send({ t: 'follow', on: !roam.following })

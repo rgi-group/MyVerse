@@ -26,8 +26,9 @@ The printable body's own list has the screws, filament and printed parts. These 
 | 2 × single WS2812B LED boards | The eyes |
 | 28 mm speaker and MAX98357 amplifier board | |
 | 2 × UWB radio boards and a wrist tag | For following. **The software that reads them is not written yet** |
-| USB power bank, 5 V, 2.4 A or more, safety-marked | A whole one, as bought. Never loose cells |
-| Power button, reached from outside | Switches the 5 V from the power bank to both fuses, so it must be rated for 3 A |
+| USB power bank with a USB-C port rated **5 V, 3 A or more**, safety-marked | A whole one, as bought. Never loose cells. A 2.4 A port is not enough for both fuses together |
+| USB-C power-only lead or inlet board with two 5.1 kΩ resistors (CC1 and CC2 to ground) | A USB-C port gives 5 V only when it sees these |
+| Power button, reached from outside | Switches the 5 V from the power bank to both fuses, so it must be rated for more than 3 A |
 | 2 A fuse and 1 A fuse, each in an insulated holder | |
 | 470 Ω resistor, 1 kΩ resistor, 1000 µF 16 V capacitor | |
 
@@ -43,7 +44,9 @@ The printable body's own list has the screws, filament and printed parts. These 
 | Nano 5V | PCA9685 VCC, the six distance sensors, the tilt sensor, DRV8833 nSLEEP (often marked EEP or SLP) |
 | Nano A4 / A5 | SDA / SCL of the PCA9685, the six distance sensors and the tilt sensor |
 
-The servo and motor fuse is 2 A so that it blows before the power bank's 2.4 A limit is reached. Never fit a larger one, and never power servos or motors from the Pi or the Nano.
+The two fuses add up to 3 A, which is why the power bank's port must be rated for 3 A or more. The fuses protect the wires of their own branch. They do not protect the power bank: a fuse can carry more than its rating for a while before it blows. If too much is drawn in total, the bank's own cut-out switches everything off. The wheels then lose power, and the Pi stops without shutting down. If that happens in normal play, find out why; do not just switch it on again.
+
+Never fit larger fuses, and never power servos or motors from the Pi or the Nano.
 
 Do not join the Pi's own SDA and SCL pins to these. This bus runs at 5 V and would damage the Pi.
 
@@ -140,18 +143,19 @@ WantedBy=multi-user.target
 
 ## Bench test, in this order
 
-Keep the wheels off the table, on a block, until step 9.
+Keep the wheels off the table, on a block, until step 10.
 
 1. Nano only, on a computer's USB, power bank off. Open a serial monitor at 9600 baud. It prints `R`, then `X fault`, because no sensor is connected.
 2. Connect the six distance sensors and the tilt sensor. Hold the tray level, 15 mm above a table that all four stair sensors can see. Restart the Nano: `X fault` should not come back. If it does, one sensor is not answering.
 3. Turn the tray over for a second: `X tilt`, then `X ok` about 2 seconds after you put it back. If it says `X tilt` when level, the tilt sensor is upside down.
 4. **Stair sensors, one at a time.** Slide each corner past the table's edge: `X stair` each time. Try the darkest and the shiniest floor you have: a floor it cannot see also counts as an edge, which is safe but stops Nova. These sensors are made for 40 mm and more, so check that they read a floor 15 mm away as near. If they do not, do not drive.
 5. Leave the 2 A fuse out and switch the power bank on. Send `M love`; the eyes turn pink.
-6. Switch off, fit the 2 A fuse, switch on. One servo, with no ear, tail or head on it. Send `M happy`, then `E 1` at least every 5 seconds. It should move gently, then go limp when you stop. Send `M happy`, `E 1`, then `E 0`: it should go limp at once. After 20 seconds of only `E 1` it should go limp by itself, until the next `M`.
+6. Switch off, fit the 2 A fuse, switch on. Plug one servo into channel 0 (head turn), with nothing fitted to it. `M happy` moves that channel; it holds the nod on channel 1 still. Send `M happy`, then `E 1` at least every 5 seconds. It should move gently, then go limp when you stop. Send `M happy`, `E 1`, then `E 0`: it should go limp at once. After 20 seconds of only `E 1` it should go limp by itself, until the next `M`.
 7. Fit the ears, tail and head at 90 degrees. Servos differ in how far they turn, so check that nothing touches the body and tighten `LOW_LIMIT` and `HIGH_LIMIT` in `nova.ino` if it does. If the ears go down when Nova is curious, or the head nods the wrong way, change the sign in `move()`.
-8. Wheels, still in the air but with the stair sensors seeing a surface. Send `E 1` and `W 30 30` together, twice a second. Both wheels should turn forward; if one does not, swap that motor's two wires. Check `W 30 0` turns the left one. Stop sending: they stop within a second. Put your hand 20 cm in front: they stop, and it prints `X near`. With gloves on, hold a tyre still: both stop within about a second and it prints `X stall`. If that never happens lower `STUCK` in `nova.ino`; if it happens on its own, raise it.
-9. On a hard floor, with your hand ready: it should stop before a wall. Then test an edge: a sturdy low platform about 10 cm high, with cushions all round. Drive at the edge forwards, backwards and at a slant from each side. It must stop ten times out of ten, at the fastest the app can drive it. If it is not ten, lower `WHEEL_TOP` and start again.
-10. Connect the Pi and close the body.
+8. Wheels, still in the air but with the stair sensors seeing a surface. Send `E 1` and `W 30 30` together, twice a second. Both wheels should turn forward; if one does not, swap that motor's two wires. Check `W 30 0` turns the left one. Stop sending: they stop within a second. For the next two checks **keep sending `E 1` and `W 30 30` twice a second all the way through**, because Nova only reports these while it is trying to go forward. Put your hand 20 cm in front: they stop, and it prints `X near`. Take your hand away, and with gloves on hold a tyre still: both stop within about a second and it prints `X stall`. If that never happens lower `STUCK` in `nova.ino`; if it happens on its own, raise it.
+9. Connect the Pi, with the body still open and the wheels still in the air. Tick "Robot may drive around" in the companion app and check each arrow turns the wheels the right way, and that letting go stops them.
+10. Drive with the app on a hard floor, with your hand ready. It should stop before a wall. Then test an edge: a sturdy low platform about 10 cm high, with cushions all round. Drive at the edge forwards, backwards and at a slant from each side. It must stop ten times out of ten, at the fastest the app can drive it. If it is not ten, lower `WHEEL_TOP` and start again.
+11. Close the body, then repeat step 10 once more.
 
 ## Serial protocol
 

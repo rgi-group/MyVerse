@@ -188,11 +188,28 @@ void feelWheels(unsigned long t) {
   if (stall && t - stalled > STALL_MS) stall = false;
 }
 
-int8_t ease(int now, int want, bool hard) {
+int8_t ease(int now, int want) {
   const bool same = now == 0 || (now > 0) == (want > 0);
   if (same && abs(want) >= abs(now)) return now + constrain(want - now, -SPEED_UP, SPEED_UP);
-  const int least = same ? abs(want) : 0, size = hard ? least : max(least, abs(now) - SLOW_DOWN);
+  const int least = same ? abs(want) : 0, slower = abs(now) - SLOW_DOWN, size = max(least, slower);
   return now > 0 ? size : -size;
+}
+
+// Takes away every part of a movement that is not safe. Moving away from the danger is left alone.
+void guard(int &l, int &r, bool off, bool close) {
+  if (off) { l = r = 0; return; }
+  const int mid = (l + r) / 2;
+  if (close && mid > 0) { l -= mid; r -= mid; } // turning on the spot is still allowed
+  // An edge: no wheel may turn toward it, and the body may not swing that corner over it.
+  if (drop[FRONT_L] || drop[FRONT_R]) {
+    l = min(l, 0); r = min(r, 0);
+    if ((drop[FRONT_L] && r > l) || (drop[FRONT_R] && l > r)) l = r = max(l, r);
+  }
+  if (drop[BACK_L] || drop[BACK_R]) {
+    l = max(l, 0); r = max(r, 0);
+    if ((drop[BACK_L] && l > r) || (drop[BACK_R] && r > l)) l = r = min(l, r);
+  }
+  if (close && l + r > 1) l = r = 0;       // an edge behind and something ahead: stay put
 }
 
 // Works out what the wheels may do, does it, and returns why they were held back.
@@ -200,54 +217,45 @@ Stop roll(unsigned long t) {
   const bool may = enabled && t - allowed < PERMIT_MS;
   int l = 0, r = 0;
   if (may && t - rolled < WHEEL_MS) { l = want_l; r = want_r; }
-  Stop why = NONE;
 
-  int mid = (l + r) / 2;
-  const int half = constrain((l - r) / 2, -TURN_TOP / 2, TURN_TOP / 2);
-  l = mid + half; r = mid - half;
-
-  // Something ahead: take the forward part away. Turning on the spot is still allowed.
+  const int mid = (l + r) / 2, half = constrain((l - r) / 2, -TURN_TOP / 2, TURN_TOP / 2);
   const uint16_t ahead = min(range[AHEAD_L], range[AHEAD_R]);
-  const int top = ahead < NEAR_MM ? 0 : ahead < SLOW_MM ? SLOW_TOP : 100;
-  if (mid > top) { l -= mid - top; r -= mid - top; if (!top) why = NEAR; }
-  const int asked_l = l, asked_r = r;
+  const bool close = ahead < NEAR_MM, lost = blind(t), off = !may || lost || stall || tilted;
+  const int go = ahead < SLOW_MM ? min(mid, SLOW_TOP) : mid;
+  l = go + half; r = go - half;
+  guard(l, r, off, close);
 
-  const bool lost = blind(t);
-  if (lost) why = FAULT;
-
-  // An edge: no wheel may turn toward it, and the body may not swing that corner over it.
-  if (drop[FRONT_L] || drop[FRONT_R]) {
-    l = min(l, 0); r = min(r, 0); why = STAIR;
-    if ((drop[FRONT_L] && r > l) || (drop[FRONT_R] && l > r)) l = r = max(l, r);
-  }
-  if (drop[BACK_L] || drop[BACK_R]) {
-    l = max(l, 0); r = max(r, 0); why = STAIR;
-    if ((drop[BACK_L] && l > r) || (drop[BACK_R] && r > l)) l = r = min(l, r);
-  }
-
-  if (stall) why = STALL;
-  if (tilted) why = TILTED;
-  if (!may || lost || stall || tilted) l = r = 0;
-
-  const bool hard = !may || why == NEAR || l != asked_l || r != asked_r; // held back for safety: brake at once
-  now_l = ease(now_l, l, hard); now_r = ease(now_r, r, hard);
+  // The speeds the wheels have now go through the same guard, so whatever still carries
+  // Nova toward a danger is braked at once, even if the wish is to stop or go the other way.
+  int a = ease(now_l, l), b = ease(now_r, r);
+  guard(a, b, off, close);
+  now_l = a; now_r = b;
   wheel(0, now_l); wheel(1, now_r);
-  return why;
+
+  if (tilted) return TILTED;
+  if (stall) return STALL;
+  if (drop[FRONT_L] || drop[FRONT_R] || drop[BACK_L] || drop[BACK_R]) return STAIR;
+  if (lost) return FAULT;
+  return close && mid > 0 ? NEAR : NONE;
 }
+
+void tell(Stop why) { Serial.print(F("X ")); Serial.println(STOPS[why]); }
 
 // Tells the Pi why it stopped, again every 2 seconds in case a line is lost, and "ok" once it has been
 // fine for 2 seconds. After a stall only turning wheels count as fine.
 void report(Stop why) {
-  static Stop told = NONE, last = NONE;
-  static uint8_t same = 0, wait = 0;
-  if (why != last) { last = why; same = 0; wait = 0; }
-  if (why == NONE && (told == NONE || (told == STALL && !now_l && !now_r))) return;
-  if (same < 100) same++;
-  if (wait) wait--;
-  // A short wait, because a lifted robot sees an edge under one corner first.
-  if (wait || same < (why == NONE ? 100 : 10)) return;
-  told = why; wait = 100;
-  Serial.print(F("X ")); Serial.println(STOPS[why]);
+  static Stop told = NONE, last = NONE, due = NONE;
+  static uint8_t wait = 0, again = 0, quiet = 0;
+  if (again) again--;
+  // Each new stop is kept until it is sent, even if it is over by then.
+  if (why != NONE && (why != last || !again)) {
+    if (due == NONE) wait = 10;            // a lifted robot sees an edge under one corner first
+    if (why > due) due = why;
+  }
+  last = why;
+  if (due != NONE && !--wait) { tell(due); told = due; due = NONE; again = 100; }
+  if (why != NONE || due != NONE) quiet = 0;
+  else if (told != NONE && (told != STALL || now_l || now_r) && ++quiet >= 100) { tell(NONE); told = NONE; quiet = 0; }
 }
 
 void command(char *s) {

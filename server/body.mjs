@@ -10,9 +10,21 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
   const SerialPort = Serial ?? (path ? (await import('serialport').catch(() => null))?.SerialPort : null)
   if (path && !SerialPort) log('The serialport package is not installed, so the robot body is off.')
 
-  const send = (line) => { if (ready) port.write(`${line}\n`) }
+  // One line at a time, with time to leave, so nothing old waits in the serial buffer. Of each kind only
+  // the newest is kept (W wheels, E permit, M mood, S speech), and a stop goes before everything else.
+  const waiting = new Map(), LINE_MS = 15 // the longest line takes about 11 ms at 9600 baud
+  let gap = null
+  function next() {
+    gap = null
+    if (!ready || !waiting.size) return
+    const kind = waiting.get('E') === 'E 0' ? 'E' : waiting.get('W') === 'W 0 0' ? 'W' : waiting.keys().next().value
+    port.write(`${waiting.get(kind)}\n`)
+    waiting.delete(kind)
+    gap = setTimeout(next, LINE_MS)
+  }
+  const send = (line) => { if (!ready) return; waiting.set(line[0], line); if (!gap) next() }
   const allow = () => send(`E ${motion ? 1 : 0}`)
-  const setReady = (v) => { if (ready !== v) { ready = v; onStatus(v) } }
+  const setReady = (v) => { if (!v) waiting.clear(); if (ready !== v) { ready = v; onStatus(v) } }
 
   // The Arduino has already stopped the wheels by itself. "why" is null once all is well again.
   // It repeats itself, so only news is passed on.
@@ -132,6 +144,8 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
       clearTimeout(halt); clearTimeout(heard)
       clearInterval(beat); clearTimeout(retry)
       hush()
+      clearTimeout(gap)
+      if (ready) for (const line of waiting.values()) port.write(`${line}\n`)
       if (port?.isOpen) port.close()
     },
   }

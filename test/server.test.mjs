@@ -111,7 +111,11 @@ test('a damaged save is kept aside', async () => {
   assert.ok((await readdir(dir)).some((f) => f.includes('damaged')))
 })
 
-test('the body protocol: waits for ready, sends moods and speech, reports touches', async () => {
+// In small steps, because each line leaves from a timer that the line before it started.
+const pass = (t, ms) => { for (let i = 0; i < ms; i += 5) t.mock.timers.tick(5) }
+
+test('the body protocol: waits for ready, sends moods and speech, reports touches', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
   let port
   const sent = [], touches = [], status = []
   class Serial extends EventEmitter {
@@ -128,7 +132,8 @@ test('the body protocol: waits for ready, sends moods and speech, reports touche
   port.emit('data', Buffer.from('R\r\nT he'))
   port.emit('data', Buffer.from('ad\r\n'))
   body.react({ mood: 'wow', say: 'hi' }, settings)
-  assert.deepEqual(sent, ['E 0', 'M wow', 'S 0', 'S 1'])
+  pass(t, 50)
+  assert.deepEqual(sent, ['E 0', 'M wow', 'S 1']) // one at a time, only the newest of each kind
   assert.deepEqual(touches, ['head'])
   body.close()
   assert.deepEqual(status, [true, false])
@@ -149,8 +154,9 @@ test('the body is told again and again whether it may move, and a late open is c
   opened()
   port.emit('data', Buffer.from('R\n'))
   body.settings({ voice: true, motion: false })
+  pass(t, 50)
   sent.length = 0
-  t.mock.timers.tick(4000)
+  pass(t, 4000)
   assert.deepEqual(sent, ['E 0', 'E 0']) // one lost byte cannot leave the motors on
   body.close()
 
@@ -173,41 +179,45 @@ test('the wheels turn only when allowed, stop by themselves, and follow only a w
     write(s) { if (s.startsWith('W')) sent.push(s.trim()) }
     close() { this.isOpen = false }
   }
+  const last = () => { pass(t, 50); return sent.at(-1) } // lines leave one at a time
   const make = (tag) => createBody({ path: 'x', Serial, tag, log() {}, onTouch() {}, onStatus() {} })
   let body = await make()
   port.emit('data', Buffer.from('R\n'))
   body.drive(0, 1)
+  last()
   assert.deepEqual(sent, ['W 0 0']) // driving is off until a grown-up allows it
   body.settings({ voice: true, motion: true, roam: true })
+  last()
   sent.length = 0
   body.drive(0, 1)
   assert.deepEqual(sent, ['W 60 60'])
   t.mock.timers.tick(600)
   assert.deepEqual(sent, ['W 60 60', 'W 0 0']) // nobody holding the button
   body.drive(1, 0)
-  assert.equal(sent.at(-1), 'W 25 -25') // turning on the spot is gentler than driving
+  assert.equal(last(), 'W 25 -25') // turning on the spot is gentler than driving
   body.drive(-1, 0)
-  assert.equal(sent.at(-1), 'W -25 25')
+  assert.equal(last(), 'W -25 25')
   body.drive(1, 5)
-  assert.equal(sent.at(-1), 'W 60 24') // never faster than the top speed
+  assert.equal(last(), 'W 60 24') // never faster than the top speed
   assert.equal(body.follow(true), false) // no tag reader, so no following
   body.settings({ voice: true, motion: false, roam: true })
-  assert.equal(sent.at(-1), 'W 0 0')
+  assert.equal(last(), 'W 0 0')
   body.close()
 
   body = await make(true)
   port.emit('data', Buffer.from('R\n'))
   body.settings({ voice: true, motion: true, roam: true })
   assert.equal(body.follow(true), true)
+  last()
   sent.length = 0
   body.seen(0, 3)
   assert.deepEqual(sent, ['W 48 48'])
   body.seen(-170, 0.5)
-  assert.equal(sent.at(-1), 'W -25 25') // a sharp turn is held to the same limit
+  assert.equal(last(), 'W -25 25') // a sharp turn is held to the same limit
   body.seen(30, 0.5)
-  assert.equal(sent.at(-1), 'W 15 -15') // close enough: turn to face, do not come nearer
+  assert.equal(last(), 'W 15 -15') // close enough: turn to face, do not come nearer
   t.mock.timers.tick(1100)
-  assert.equal(sent.at(-1), 'W 0 0') // the tag went quiet
+  assert.equal(last(), 'W 0 0') // the tag went quiet
   body.drive(0, -1)
   assert.equal(body.following(), false)
   body.close()
@@ -223,6 +233,7 @@ test('the body passes on why it stopped, and following ends at an edge, a tilt, 
     write(s) { if (s.startsWith('W')) sent.push(s.trim()) }
     close() { this.isOpen = false }
   }
+  const last = () => { pass(t, 50); return sent.at(-1) }
   const hear = (s) => port.emit('data', Buffer.from(s))
   const body = await createBody({ path: 'x', Serial, tag: true, log() {}, onTouch() {}, onStatus() {}, onEvent: (w) => events.push(w) })
   hear('R\n')
@@ -231,10 +242,10 @@ test('the body passes on why it stopped, and following ends at an edge, a tilt, 
     assert.equal(body.follow(true), true)
     body.seen(0, 3)
     hear(`X ${why}\r\n`)
-    assert.equal(sent.at(-1), 'W 0 0', why)
+    assert.equal(last(), 'W 0 0', why)
     assert.equal(body.following(), false, why)
     body.seen(0, 3)
-    assert.equal(sent.at(-1), 'W 0 0', why) // the tag cannot start it again by itself
+    assert.equal(last(), 'W 0 0', why) // the tag cannot start it again by itself
   }
   assert.deepEqual(events, ['stair', 'tilt', 'stall', 'fault'])
   events.length = 0
@@ -253,6 +264,46 @@ test('the body passes on why it stopped, and following ends at an edge, a tilt, 
   hear('R\n') // switched off and on
   assert.equal(body.reason(), null)
   assert.deepEqual(events, ['fault', null, 'near', null])
+  body.close()
+})
+
+test('many phones driving at once cannot hold up a stop', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const sent = []
+  let port
+  class Serial extends EventEmitter {
+    constructor() { super(); port = this }
+    open(cb) { this.isOpen = true; cb(null) }
+    write(s) { sent.push(s) }
+    close() { this.isOpen = false }
+  }
+  const body = await createBody({ path: 'x', Serial, log() {}, onTouch() {}, onStatus() {} })
+  const on = { voice: true, motion: true, roam: true }
+  port.emit('data', Buffer.from('R\n'))
+  body.settings(on)
+  pass(t, 100)
+  sent.length = 0
+  for (let ms = 0; ms < 1000; ms += 5) { body.drive(ms % 2, -1); t.mock.timers.tick(5) } // 200 a second
+  assert.ok(sent.join('').length < 800, 'more than the 9600 baud link carries') // about 960 bytes a second
+  body.react({ mood: 'curious', say: 'hi' }, { voice: false })
+  pass(t, 100)
+  body.drive(0, 1); body.drive(0, -1)
+  sent.length = 0
+  body.stop()
+  pass(t, 100)
+  assert.equal(sent[0], 'W 0 0\n')
+  assert.equal(sent.filter((l) => l[0] === 'W').length, 1) // the waiting drive is gone
+  body.drive(0, 1); body.react({ mood: 'wow', say: 'hi' }, { voice: false }); body.drive(0, -1)
+  sent.length = 0
+  body.settings({ ...on, motion: false })
+  pass(t, 100)
+  assert.deepEqual(sent.slice(0, 2), ['E 0\n', 'W 0 0\n']) // ahead of the mood and speech
+  assert.ok(!sent.some((l) => /^W -?[1-9]/.test(l)))
+  body.settings(on)
+  pass(t, 100)
+  sent.length = 0
+  for (let i = 0; i < 5; i++) { body.drive(0, 1); t.mock.timers.tick(200) }
+  assert.equal(sent.filter((l) => l === 'W 60 60\n').length, 5) // one phone's normal driving is all sent
   body.close()
 })
 

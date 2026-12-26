@@ -11,7 +11,7 @@ export function experimentsFor(planet) {
   const c = Math.round(planet.temp - 273)
   // The game stops gravity at 6 so that a jump is still a jump. The explanation uses the real pull.
   const pull = planet.mass && planet.radius ? Math.max(planet.gravity, planet.mass / planet.radius ** 2) : planet.gravity
-  const capped = pull > planet.gravity * 1.05
+  const capped = planet.gravity >= 6 && round(pull) !== round(planet.gravity)
   const list = [
     {
       id: 'jump', q: 'How high will you jump here?', test: 'Jump to test it',

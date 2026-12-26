@@ -313,6 +313,10 @@ test('an experiment tells the real pull where the game holds gravity back', () =
   const heavy = experimentsFor({ gravity: 6, mass: 2000, radius: 12.5, temp: 400, period: 9000 }).find((e) => e.id === 'jump')
   assert.match(heavy.result, /13 times/)
   assert.match(heavy.result, /only pulls 6 times/)
+  // Only just over the limit, like TOI-1853 b.
+  const just = experimentsFor({ gravity: 6, mass: 73.2, radius: 3.46, temp: 1500, period: 1.24 }).find((e) => e.id === 'jump')
+  assert.match(just.result, /pulls 6\.1 times.*only pulls 6 times/)
+  for (const p of solarPlanets()) assert.doesNotMatch(experimentsFor(p)[0].result, /only pulls/, p.name)
   const mars = experimentsFor(solarPlanets().find((p) => p.name === 'Mars')).find((e) => e.id === 'jump')
   assert.doesNotMatch(mars.result, /only pulls/)
 })
