@@ -14,6 +14,7 @@ const EVENTS = {
   visitStar: { topic: 'stars', xp: 5 }, visitPlanet: { topic: 'planets', xp: 6 }, land: { topic: 'planets', xp: 4 },
   nameStar: { topic: 'stars', xp: 10 }, gene: { topic: 'life', xp: 1 }, seed: { topic: 'life', xp: 12 },
   evolve: { topic: 'life', xp: 2 }, breed: { topic: 'life', xp: 10 }, build: { topic: 'build', xp: 1 }, touch: { xp: 1 }, scan: { topic: 'planets', xp: 1 }, gem: { topic: 'planets', xp: 5 }, jump: { topic: 'planets', xp: 1 },
+  experiment: { topic: 'planets', xp: 6 }, ride: { topic: 'build', xp: 3 }, shrink: { topic: 'life', xp: 6 },
 }
 
 export const MISSIONS = [
@@ -34,6 +35,9 @@ export const MISSIONS = [
   { id: 'scan', topic: 'planets', tag: 'scan', text: 'Land on a planet and use your scanner' },
   { id: 'gem', topic: 'planets', tag: 'gem', text: 'Find a glow gem hidden on a planet' },
   { id: 'jump', topic: 'planets', tag: 'jump', text: 'Jump on a planet to feel its gravity' },
+  { id: 'test', topic: 'planets', tag: 'experiment', text: 'Do an experiment: guess, then test' },
+  { id: 'rover', topic: 'build', tag: 'ride', text: 'Turn your ship into a rover and go for a drive' },
+  { id: 'cell', topic: 'life', tag: 'shrink', text: 'Shrink down and look inside a creature' },
   { id: 'giant', topic: 'stars', tag: 'giantStar', text: 'Find a giant star' },
   { id: 'rocket', topic: 'build', tag: 'rocket', text: 'Build a rocket' },
   { id: 'family', topic: 'life', tag: 'breed', n: 3, text: 'Raise 3 babies' },
@@ -47,6 +51,8 @@ export const MISSIONS = [
   { id: 'lava', topic: 'planets', tag: 'land:lava', text: 'Land on a lava world' },
   { id: 'clear', topic: 'planets', tag: 'gemsAll', text: 'Find every glow gem on one planet' },
   { id: 'titan', topic: 'planets', tag: 'land:Titan', text: 'Visit Titan, the hazy moon of Saturn' },
+  { id: 'tests', topic: 'planets', tag: 'experiment', n: 8, text: 'Do 8 experiments' },
+  { id: 'hunch', topic: 'planets', tag: 'goodGuess', n: 5, text: 'Guess right in 5 experiments' },
   { id: 'voyager', topic: 'planets', tag: 'land', n: 15, text: 'Make 15 landings' },
   { id: 'evolve2', topic: 'life', tag: 'evolve', n: 25, text: 'Help creatures change over 25 generations' },
   { id: 'city', topic: 'build', tag: 'build', n: 200, text: 'Build a city of 200 pieces' },
@@ -141,8 +147,13 @@ export function observe(brain, event, now = Date.now(), r = Math.random) {
   }
   let quiz = null
   if (event.kind === 'touch') {
-    say.push(['That tickles!', 'High five!', 'Hello, explorer!', 'I like flying with you.'][Math.floor(r() * 4)])
+    say.push(['That tickles!', 'High five!', 'Hello, explorer!', 'I like flying with you.', 'I wonder what we will find out today.', 'Why? is my favourite question.'][Math.floor(r() * 6)])
     mood = 'love'
+  } else if (event.kind === 'experiment') {
+    // A wrong guess is praised too: finding out is the point.
+    const right = tags.includes('goodGuess')
+    say.unshift(right ? 'Your guess was right! Guess, then test. That is how scientists work.' : 'Surprise! Now we know something new. Wrong guesses teach scientists the most.')
+    if (mood === 'happy') mood = right ? 'wow' : 'curious'
   } else if (!say.length) {
     quiz = startQuiz(brain, now, r)
     if (quiz) {

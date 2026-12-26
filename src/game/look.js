@@ -189,8 +189,27 @@ export function shipMesh() {
     ...[[-1.1, 1.3], [1.1, 1.3], [0, -1.9]].map(([x, z]) => at(solid(new THREE.CylinderGeometry(0.07, 0.07, 1, 6), '#3b3047'), x, 0.5, z)),
     ...[[-1.1, 1.3], [1.1, 1.3], [0, -1.9]].map(([x, z]) => at(solid(new THREE.CylinderGeometry(0.3, 0.34, 0.1, 8), '#3b3047'), x, 0.05, z)),
     at(flame, 0, 0.2, -0.6, 1, 1, 1, Math.PI),
+    ...shipEyes(2.02, 2.02),
   )
   g.userData.flame = flame
+  return g
+}
+// The ship is a friend too: two soft eyes on its window.
+const shipEyes = (y, z) => [-0.3, 0.3].map((x) => at(new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff1a8', fog: false })), x, y, z, 1, 1.25, 0.6))
+
+// The same ship after changing shape into a rover: six wheels, nose along +z, on y = 0.
+export function roverMesh() {
+  const g = new THREE.Group()
+  const wheels = [-1.05, 0, 1.05].flatMap((z) => [-0.85, 0.85].map((x) => at(solid(new THREE.CylinderGeometry(0.36, 0.36, 0.3, 12), '#3b3047'), x, 0.36, z, 1, 1, 1, 0, 0, Math.PI / 2)))
+  g.add(...wheels,
+    at(solid(new THREE.BoxGeometry(1.5, 0.3, 2.9), '#ff5a36'), 0, 0.62, 0),
+    at(solid(new THREE.SphereGeometry(1, 12, 8), '#f7f4f0'), 0, 1.05, -0.1, 0.72, 0.5, 1.25),
+    at(solid(new THREE.SphereGeometry(1, 12, 8), '#17323f', { roughness: 0.1, metalness: 0.4 }), 0, 1.28, 0.62, 0.5, 0.36, 0.62),
+    at(solid(new THREE.CylinderGeometry(0.03, 0.03, 0.9, 5), '#3b3047'), -0.45, 1.75, -0.9),
+    at(solid(new THREE.SphereGeometry(0.09, 8, 6), '#ffc933'), -0.45, 2.22, -0.9),
+    ...shipEyes(1.3, 1.2).map((e) => { e.scale.multiplyScalar(0.8); e.position.x *= 0.75; return e }),
+  )
+  g.userData.wheels = wheels
   return g
 }
 
@@ -214,5 +233,9 @@ export function droneMesh() {
   const g = new THREE.Group(), eye = () => solid(new THREE.SphereGeometry(0.06, 8, 6), '#1a1420', { flatShading: false })
   g.add(solid(new THREE.SphereGeometry(0.3, 16, 12), '#ff8a3d', { flatShading: false }), at(solid(new THREE.SphereGeometry(0.21, 14, 10), '#fff4e6', { flatShading: false }), 0, 0, 0.14),
     at(eye(), -0.09, 0.03, 0.33), at(eye(), 0.09, 0.03, 0.33), at(solid(new THREE.CylinderGeometry(0.015, 0.015, 0.25, 5), '#3b3047'), 0, 0.4, 0), at(solid(new THREE.SphereGeometry(0.05, 8, 6), '#ffc933', { emissive: '#ffc933', emissiveIntensity: 1 }), 0, 0.54, 0))
+  // Lab goggles pushed up on the forehead.
+  const lens = () => solid(new THREE.CylinderGeometry(0.075, 0.075, 0.05, 12), '#bfeef2', { roughness: 0.1, metalness: 0.3, flatShading: false })
+  const rim = () => solid(new THREE.TorusGeometry(0.08, 0.02, 6, 14), '#3b3047', { flatShading: false })
+  for (const x of [-0.1, 0.1]) g.add(at(lens(), x, 0.2, 0.2, 1, 1, 1, 0.95), at(rim(), x, 0.2, 0.2, 1, 1, 1, -0.62))
   return g
 }

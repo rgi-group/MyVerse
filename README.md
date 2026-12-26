@@ -1,15 +1,17 @@
 # MyVerse
 
-A 3D space game for children, with a robot friend called Nova who learns alongside them.
+A 3D space game for children, with a robot scientist friend called Nova who asks why, guesses, tests and learns alongside them.
 
 - **Explore** a map of 112,390 real stars and 5,027 real planets, then keep going into unmapped space, where stars are imagined and the first person to arrive names them.
 - **Land and walk** across each world: fly down in your ship, tap the ground to walk over hills and around lakes, and scan plants, rocks and crystals to learn what they are.
 - **Hunt for glow gems**: every world hides six, each under a beam of light. The scanner points to the nearest one.
 - **Jump** to feel each world's real gravity: high and slow on Mars, barely off the deck at Jupiter. Below 0.15 of Earth's gravity (Europa and Titan) the jump is held at 0.15, so it does not last all day.
+- **Do experiments** with Nova on every world: make a guess about its gravity, heat, size or year, then test it. A wrong guess is cheered too, because finding out is the point.
+- **Change your ship's shape**: it turns into a rover for a fast drive, and in the Life Lab it shrinks to fly inside one of your creature's cells and see its DNA.
 - **Land on real moons**: the Moon, Io, Europa and Titan, each with its planet hanging in the sky.
 - **Take a photo** of any world. It saves a picture to the tablet or computer, nowhere else.
 - **Sounds** for flying, landing, gems and building, and a soft hum for each place. They are made by the game itself, and the grown-up can switch them off in the companion app.
-- **Fill the logbook**: 31 missions, 53 facts with quizzes, and 16 badges to earn.
+- **Fill the logbook**: 38 missions, 62 facts with quizzes, and 22 badges to earn.
 - **Make life** in the Life Lab: mix a pond, edit DNA letters, let generations adapt to a world, set creatures free and raise babies from two parents.
 - **Build** on any planet with blocks, domes, rockets and telescopes.
 - **Grow Nova.** Nova notices what the child enjoys, picks missions to match, teaches facts and asks about them again days later.
@@ -45,6 +47,8 @@ Every place carries a Real or Imagined tag. A full 1:1 copy of our galaxy is not
 | The sizes, gravity and coldness of the Moon, Io, Europa and Titan | The shape of the hills on every world, and how big a moon's planet looks from its ground |
 | Sky and ground colours on our own rocky planets, roughly | Plants and crystals on other worlds, and the neighbour planets drawn huge in their skies |
 | | The coloured mist behind each star system. Real space is black |
+| The answers to Nova's experiments, taken from each world's own numbers (marked when a number is a scientist's guess) | A ship that changes shape, and shrinking to fit inside a cell |
+| The parts of a cell: skin, nucleus, DNA, power stations and builders | The creature the cell belongs to, and DNA short enough to see every letter |
 | How strongly each world pulls when you jump (a guess where a planet's mass or size is not yet measured) | Glow gems |
 
 The biology is a simplified teaching model. Codons, mutation, inheritance and selection are real ideas; one gene per body part is not how most real traits work.

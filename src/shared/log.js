@@ -14,7 +14,7 @@ export function logbook(nova, worlds = {}, names = {}) {
     stats: [
       ['Nova', `Level ${nova.level}, ${nova.stage}`], ['Missions done', `${nova.missionsDone} of ${MISSIONS.length}`],
       ['Facts learned', `${nova.facts} of ${nova.factsTotal}`], ['Facts remembered', String(nova.remembered)],
-      ['Landings', String(did('land'))], ['Glow gems', String(gems)], ['Things scanned', String(found)],
+      ['Landings', String(did('land'))], ['Experiments', String(did('experiment'))], ['Glow gems', String(gems)], ['Things scanned', String(found)],
       ['Creatures alive', String(creatures)], ['Building pieces', String(blocks)], ['Stars named', String(named)],
     ],
     badges: [
@@ -27,6 +27,11 @@ export function logbook(nova, worlds = {}, names = {}) {
       badge('Gem hunter', 'Find 10 glow gems', gems, 10),
       badge('Clean sweep', 'Find every glow gem on one planet', cleared),
       badge('Treasure master', 'Find 50 glow gems', gems, 50),
+      badge('Junior scientist', 'Do your first experiment', did('experiment')),
+      badge('Lab coat', 'Do 15 experiments', did('experiment'), 15),
+      badge('Good hunch', 'Guess right 10 times', did('goodGuess'), 10),
+      badge('Rover driver', 'Drive the rover on 3 landings', did('ride'), 3),
+      badge('Tiny traveller', 'Shrink down inside a creature', did('shrink')),
       badge('High jumper', 'Jump on 5 landings', did('jump'), 5),
       badge('Life maker', 'Start life on a world', did('seed')),
       badge('Big family', 'Raise 5 babies', did('breed'), 5),

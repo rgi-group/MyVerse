@@ -9,6 +9,7 @@ import { FACTS } from '../src/shared/facts.js'
 import { Universe, LIMITS, GEMS } from '../src/shared/universe.js'
 import { logbook } from '../src/shared/log.js'
 import { nameChoices } from '../src/shared/names.js'
+import { experimentsFor, EXPERIMENTS } from '../src/shared/experiments.js'
 
 const deg = (r) => ((r * 180 / Math.PI) % 360 + 360) % 360
 const A = 'A'.repeat(24)
@@ -276,4 +277,34 @@ test('redoing an older action does not count play time twice', () => {
   u.handle({ t: 'build', world: 'w', kind: 'red', x: 0, y: 0, z: 0 }, t0 + 30e3) // redone late
   u.handle({ t: 'active' }, t0 + 90e3)
   assert.equal(u.state.play.ms, 90e3)
+})
+
+test('experiments are answered from the world itself', () => {
+  const by = (p) => Object.fromEntries(experimentsFor(p).map((e) => [e.id, e]))
+  const mars = by(solarPlanets().find((p) => p.name === 'Mars'))
+  assert.equal(mars.jump.options[mars.jump.answer], 'Higher than on Earth')
+  assert.equal(mars.heat.options[mars.heat.answer], 'Colder than ice')
+  assert.equal(mars.size.options[mars.size.answer], 'Smaller than Earth')
+  assert.equal(mars.year.options[mars.year.answer], 'Longer')
+  const earth = by(solarPlanets().find((p) => p.name === 'Earth'))
+  for (const e of Object.values(earth)) assert.equal(e.answer, 1, e.id)
+  const moon = by(solarPlanets().find((p) => p.name === 'Earth').moons[0])
+  assert.equal(moon.year, undefined) // a moon goes around a planet, not a star
+  for (const p of solarPlanets()) for (const e of experimentsFor(p)) {
+    assert.ok(EXPERIMENTS.includes(e.id) && e.options.length === 3 && e.options[e.answer] && e.result, `${p.name} ${e.id}`)
+  }
+})
+
+test('Nova cheers an experiment whether the guess was right or wrong', () => {
+  const u = new Universe()
+  assert.deepEqual(u.handle({ t: 'experiment', id: 'nonsense', right: true }), [])
+  const wrong = u.handle({ t: 'experiment', id: 'jump', right: false }).find((m) => m.t === 'nova')
+  assert.match(wrong.say, /Surprise/)
+  const right = u.handle({ t: 'experiment', id: 'heat', right: true }).find((m) => m.t === 'nova')
+  assert.match(right.say, /right/)
+  const { counts } = novaView(u.state.brain)
+  assert.equal(counts.experiment, 2)
+  assert.equal(counts.goodGuess, 1)
+  assert.ok(u.state.brain.done.includes('test'))
+  assert.ok(logbook(novaView(u.state.brain)).badges.find((b) => b.name === 'Junior scientist').earned)
 })

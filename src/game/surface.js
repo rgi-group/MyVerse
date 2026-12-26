@@ -6,7 +6,7 @@ import { LIMITS, GEMS } from '../shared/universe.js'
 import { creatureMesh, animateCreature, isSharedGeometry } from './creature.js'
 import { planetPalette } from './system.js'
 import { quality } from './quality.js'
-import { worldLook, skyDome, skyPlanet, scatter, shipMesh, explorerMesh, droneMesh } from './look.js'
+import { worldLook, skyDome, skyPlanet, scatter, shipMesh, roverMesh, explorerMesh, droneMesh } from './look.js'
 
 const COLOURS = { red: '#ff5a36', yellow: '#ffc933', teal: '#16a394', white: '#f7f4f0', ink: '#3b3047' }
 
@@ -171,7 +171,11 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
   ship.rotation.y = 0.6
   explorer.position.set(HOME.x, 0, HOME.z)
   drone.position.set(HOME.x + 0.8, 1.9, HOME.z)
-  scene.add(ship, explorer, drone)
+  // The ship can change shape into a rover and carry the explorer.
+  const rover = roverMesh()
+  rover.visible = false
+  let riding = false
+  scene.add(ship, explorer, drone, rover)
   let landing = calm ? 1 : 0, goal = null, heading = 0, stride = 0, lift = 0, rise = 0
   // Real gravity decides the jump. Very weak gravity is held back a little, so a jump does not last all day.
   const pull = 20 * clamp(planet.gravity, 0.15, 6)
@@ -292,6 +296,9 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
     },
     // Building happens at home, so the explorer comes back to the ship for it.
     jump,
+    // Changes the ship into a rover, or back. Not above the clouds of a gas giant.
+    ride(on) { riding = !!on && !cloudy; return riding },
+    canRide: !cloudy,
     gravity: planet.gravity,
     gemsLeft: () => gems.filter((g) => !g.taken).length,
     goHome() {
@@ -328,7 +335,10 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
       const flame = ship.userData.flame
       flame.visible = landing < 1
       flame.scale.setScalar(0.8 + Math.sin(time * 40) * 0.15)
-      explorer.visible = drone.visible = landing === 1
+      drone.visible = landing === 1
+      explorer.visible = landing === 1 && !riding
+      rover.visible = landing === 1 && riding
+      ship.visible = !rover.visible
 
       const p = explorer.position
       let mx = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
@@ -345,7 +355,7 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
         if (step.length() < 0.35) goal = null; else { step.normalize(); moving = true }
       }
       if (moving) {
-        const nx = p.x + step.x * dt * 7, nz = p.z + step.z * dt * 7, d = Math.hypot(nx, nz), k = d > reach ? reach / d : 1
+        const pace = riding ? 15 : 7, nx = p.x + step.x * dt * pace, nz = p.z + step.z * dt * pace, d = Math.hypot(nx, nz), k = d > reach ? reach / d : 1
         p.x = nx * k; p.z = nz * k
         heading = Math.atan2(step.x, step.z)
         stride += dt * 11
@@ -367,7 +377,10 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
       }
       explorer.rotation.y += Math.atan2(Math.sin(heading - explorer.rotation.y), Math.cos(heading - explorer.rotation.y)) * Math.min(1, dt * 9)
       explorer.userData.legs.forEach((l, i) => { l.rotation.x = moving ? Math.sin(stride + i * Math.PI) * 0.7 : 0 })
-      side.set(Math.cos(explorer.rotation.y) * 0.8, 1.95 + Math.sin(time * 2.2) * 0.12, -Math.sin(explorer.rotation.y) * 0.8).add(p)
+      rover.position.copy(p)
+      rover.rotation.y = explorer.rotation.y
+      if (riding && moving) for (const w of rover.userData.wheels) w.rotation.x += dt * 30
+      side.set(Math.cos(explorer.rotation.y) * 0.8, (riding ? 2.75 : 1.95) + Math.sin(time * 2.2) * 0.12, -Math.sin(explorer.rotation.y) * 0.8).add(p)
       drone.position.lerp(side, Math.min(1, dt * 4))
       drone.rotation.y = explorer.rotation.y
       follow()

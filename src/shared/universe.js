@@ -1,6 +1,7 @@
 import { newBrain, novaView, observe, answer } from './brain.js'
 import { isGenome } from './genome.js'
 import { nameChoices, makeName } from './names.js'
+import { EXPERIMENTS } from './experiments.js'
 
 // All shared state and every rule about changing it. The Raspberry Pi runs one of these
 // for the whole house; with no Pi, the browser runs its own copy.
@@ -9,7 +10,7 @@ export const BLOCKS = ['red', 'yellow', 'teal', 'white', 'ink', 'glass', 'dome',
 const TAGS = new Set(['sun', 'star', 'planet', 'redStar', 'blueStar', 'giantStar', 'exoplanet', 'imagined', 'galaxyCentre', 'farGalaxy',
   'Mercury', 'Venus', 'Earth', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune',
   'gas', 'icegiant', 'lava', 'desert', 'temperate', 'ice', 'rock', 'mars', 'venus', 'titan', 'Moon', 'Io', 'Europa', 'Titan'])
-const CLIENT_EVENTS = new Set(['visitStar', 'visitPlanet', 'land', 'gene', 'evolve', 'jump'])
+const CLIENT_EVENTS = new Set(['visitStar', 'visitPlanet', 'land', 'gene', 'evolve', 'jump', 'ride', 'shrink'])
 // Every world hides this many glow gems, and has these kinds of things for the scanner to find.
 export const GEMS = 6
 export const FINDS = ['rock', 'crystal', 'tree', 'cap']
@@ -53,6 +54,11 @@ export class Universe {
       case 'event':
         if (!CLIENT_EVENTS.has(msg.kind)) return []
         feel({ kind: msg.kind, name: cleanText(msg.name, 40), tags: (Array.isArray(msg.tags) ? msg.tags : []).filter((t) => TAGS.has(t)) })
+        break
+      case 'experiment':
+        // The game checks the guess against the world's numbers and reports how it went.
+        if (!EXPERIMENTS.includes(msg.id)) return []
+        feel({ kind: 'experiment', tags: msg.right === true ? ['goodGuess'] : [] })
         break
       case 'touch':
         feel({ kind: 'touch' })

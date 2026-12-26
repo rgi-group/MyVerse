@@ -76,7 +76,7 @@ dialog form { display: flex; justify-content: space-between; align-items: center
   #face { width: 72px; height: 64px }
   #talk { border-radius: 6px 20px 20px 20px; font-size: 16px }
   #card, #tools { left: var(--l); width: auto; max-height: 46%; border-radius: 22px; padding: 14px }
-  [data-view=lab] #mission { display: none }
+  [data-view=lab] #mission, [data-view=cell] #mission { display: none }
 }
 @media (prefers-reduced-motion: reduce) { .eyes { animation: none } }
 
