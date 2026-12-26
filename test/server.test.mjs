@@ -1,0 +1,164 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, writeFile, readFile, mkdir, readdir, rm } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { WebSocket } from 'ws'
+import { startServer } from '../server/index.mjs'
+import { createBody } from '../server/body.mjs'
+
+async function boot(saved) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'myverse-'))
+  await mkdir(path.join(dir, 'dist'))
+  await writeFile(path.join(dir, 'dist', 'index.html'), 'hello')
+  const file = path.join(dir, 'universe.json')
+  if (saved) await writeFile(file, saved)
+  return { dir, file, app: await startServer({ port: 0, dist: path.join(dir, 'dist'), file, log() {} }) }
+}
+function connect(port, origin = `http://localhost:${port}`, host = `localhost:${port}`) {
+  const ws = new WebSocket(`ws://localhost:${port}/ws`, { headers: { origin, host } })
+  const seen = [], waiting = []
+  ws.on('message', (d) => { seen.push(JSON.parse(d)); for (const w of waiting) w() })
+  ws.seen = seen
+  ws.until = (f) => new Promise((ok) => { const w = () => { const m = seen.find(f); if (m) ok(m) }; waiting.push(w); w() })
+  return ws
+}
+
+test('game and companion share one universe, and it is saved', async () => {
+  const { app, file } = await boot()
+  const game = connect(app.port), phone = connect(app.port)
+  await Promise.all([game.until((m) => m.t === 'state'), phone.until((m) => m.t === 'state')])
+  game.send('not json')
+  game.send(JSON.stringify({ t: 'build', world: 'sol:Mars', kind: 'red', x: 0, y: 0, z: 0 }))
+  assert.equal((await phone.until((m) => m.t === 'world')).world.blocks.length, 1)
+  assert.equal((await phone.until((m) => m.t === 'nova')).nova.counts.build, 1)
+  await app.close()
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).worlds['sol:Mars'].blocks.length, 1)
+})
+
+test('other websites cannot connect', async () => {
+  const { app } = await boot()
+  const refused = (ws) => new Promise((ok, bad) => { ws.on('error', ok); ws.on('open', () => bad(new Error('connected'))) })
+  await refused(connect(app.port, 'http://evil.example'))
+  // DNS rebinding: a hostile name pointed at this machine, so Origin and Host agree.
+  await refused(connect(app.port, 'http://evil.example', 'evil.example'))
+  await refused(connect(app.port, `http://${os.hostname()}.evil.example`, `${os.hostname()}.evil.example`))
+  const own = os.hostname().toLowerCase().split('.')[0]
+  for (const h of ['192.168.1.20:8080', '[::1]:8080', `${own}.local:8080`]) {
+    const ws = connect(app.port, `http://${h}`, h)
+    await ws.until((m) => m.t === 'state')
+  }
+  await app.close()
+})
+
+test('only files inside dist are served', async () => {
+  const { app } = await boot()
+  const get = (p) => new Promise((ok) => http.get({ port: app.port, path: p }, (r) => { r.resume(); ok(r.statusCode) }))
+  assert.equal(await get('/'), 200)
+  for (const p of ['/../universe.json', '/%2e%2e/universe.json', '/..%2funiverse.json', '/%00', '/%zz']) assert.notEqual(await get(p), 200, p)
+  await app.close()
+})
+
+test('big files are sent squashed, and not sent again when the browser already has them', async () => {
+  const { app, dir } = await boot()
+  await writeFile(path.join(dir, 'dist', 'big.js'), 'let stars = 1\n'.repeat(500))
+  const get = (headers) => new Promise((ok) => http.get({ port: app.port, path: '/big.js', headers }, (r) => { let n = 0; r.on('data', (d) => { n += d.length }); r.on('end', () => ok({ code: r.statusCode, head: r.headers, bytes: n })) }))
+  const plain = await get({})
+  assert.equal(plain.bytes, 7000)
+  assert.equal(plain.head['content-encoding'], undefined)
+  const packed = await get({ 'accept-encoding': 'gzip, br' })
+  assert.equal(packed.head['content-encoding'], 'gzip')
+  assert.ok(packed.bytes < 500, String(packed.bytes))
+  const again = await get({ 'if-none-match': packed.head.etag })
+  assert.deepEqual([again.code, again.bytes], [304, 0])
+  await writeFile(path.join(dir, 'dist', 'big.js'), 'let stars = 2\n'.repeat(400))
+  assert.equal((await get({ 'if-none-match': packed.head.etag })).bytes, 5600)
+  await app.close()
+})
+
+test('settings are on disk before anyone is told', async () => {
+  const { app, file } = await boot()
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'state')
+  phone.send(JSON.stringify({ t: 'settings', motion: false }))
+  await phone.until((m) => m.t === 'settings')
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).settings.motion, false)
+  await app.close()
+})
+
+test('a save that fails is reported, not hidden', async () => {
+  const { app, dir } = await boot()
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'state')
+  await rm(dir, { recursive: true })
+  phone.send(JSON.stringify({ t: 'settings', motion: false }))
+  // Everyone is told the save is healthy when they connect, then told when it stops being so.
+  await phone.until((m) => m.t === 'saved' && !m.ok)
+  // The setting was not saved, so nobody is told that it changed.
+  const late = connect(app.port)
+  assert.equal((await late.until((m) => m.t === 'saved')).ok, false)
+  assert.equal(phone.seen.some((m) => m.t === 'settings'), false)
+  // Sound is the one thing the game is told at once, so switching it off is never ignored.
+  assert.equal(phone.seen.find((m) => m.t === 'sound').sound, true)
+  await assert.rejects(app.close(), /could not be saved/i)
+})
+
+test('a damaged save is kept aside', async () => {
+  const { app, dir } = await boot('{"version":1,')
+  await app.close()
+  assert.ok((await readdir(dir)).some((f) => f.includes('damaged')))
+})
+
+test('the body protocol: waits for ready, sends moods and speech, reports touches', async () => {
+  let port
+  const sent = [], touches = [], status = []
+  class Serial extends EventEmitter {
+    constructor(o) { super(); port = this; assert.equal(o.baudRate, 9600) }
+    open(cb) { this.isOpen = true; cb(null) }
+    write(s) { sent.push(s.trim()) }
+    close() { this.isOpen = false; this.emit('close') }
+  }
+  const body = await createBody({ path: 'x', Serial, log() {}, onTouch: (w) => touches.push(w), onStatus: (s) => status.push(s) })
+  const settings = { voice: false, motion: false }
+  body.settings(settings)
+  body.react({ mood: 'wow', say: 'hi' }, settings)
+  assert.deepEqual(sent, []) // the Arduino has not said it is ready
+  port.emit('data', Buffer.from('R\r\nT he'))
+  port.emit('data', Buffer.from('ad\r\n'))
+  body.react({ mood: 'wow', say: 'hi' }, settings)
+  assert.deepEqual(sent, ['E 0', 'M wow', 'S 0', 'S 1'])
+  assert.deepEqual(touches, ['head'])
+  body.close()
+  assert.deepEqual(status, [true, false])
+})
+
+test('the body is told again and again whether it may move, and a late open is closed', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const sent = []
+  let port, opened
+  class Serial extends EventEmitter {
+    constructor() { super(); port = this }
+    open(cb) { opened = () => { this.isOpen = true; cb(null) } }
+    write(s) { sent.push(s.trim()) }
+    close() { this.isOpen = false; this.emit('close') }
+  }
+  const make = () => createBody({ path: 'x', Serial, log() {}, onTouch() { sent.push('touch') }, onStatus() {} })
+  let body = await make()
+  opened()
+  port.emit('data', Buffer.from('R\n'))
+  body.settings({ voice: true, motion: false })
+  sent.length = 0
+  t.mock.timers.tick(4000)
+  assert.deepEqual(sent, ['E 0', 'E 0']) // one lost byte cannot leave the motors on
+  body.close()
+
+  body = await make()
+  body.close()
+  sent.length = 0
+  opened()
+  assert.equal(port.isOpen, false)
+  port.emit('data', Buffer.from('R\nT head\n'))
+  assert.deepEqual(sent, [])
+})

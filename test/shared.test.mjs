@@ -1,0 +1,310 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { solarPlanets, imaginedPlanets, exoPlanets, environment } from '../src/shared/worlds.js'
+import { fitness, evolve, breed, randomGenome, cycleBase, traits, isGenome, GENES } from '../src/shared/genome.js'
+import { rng } from '../src/shared/rng.js'
+import { newBrain, observe, answer, novaView, MISSIONS, favourite } from '../src/shared/brain.js'
+import { FACTS } from '../src/shared/facts.js'
+import { Universe, LIMITS, GEMS } from '../src/shared/universe.js'
+import { logbook } from '../src/shared/log.js'
+import { nameChoices } from '../src/shared/names.js'
+import { experimentsFor, EXPERIMENTS } from '../src/shared/experiments.js'
+
+const deg = (r) => ((r * 180 / Math.PI) % 360 + 360) % 360
+const A = 'A'.repeat(24)
+
+test('Earth is at heliocentric longitude 180 at the March 2026 equinox', () => {
+  const earth = solarPlanets(new Date('2026-03-20T14:46:00Z')).find((p) => p.name === 'Earth')
+  // Elements are for the J2000 equinox; precession since then is about 0.37 degrees.
+  assert.ok(Math.abs(deg(earth.angle) - 179.63) < 0.1, `got ${deg(earth.angle)}`)
+})
+
+test('Jupiter and Saturn line up at the great conjunction of December 2020 as seen from the Sun', () => {
+  const p = solarPlanets(new Date('2020-11-02T00:00:00Z')) // heliocentric conjunction, 2-3 Nov 2020
+  const at = (n) => deg(p.find((x) => x.name === n).angle)
+  assert.ok(Math.abs(at('Jupiter') - at('Saturn')) < 0.5)
+})
+
+test('the catalog puts real stars at their real distances', async () => {
+  const buf = await readFile(new URL('../public/data/stars.bin', import.meta.url))
+  const s = new Float32Array(buf.buffer, buf.byteOffset, buf.length / 4)
+  const named = JSON.parse(await readFile(new URL('../public/data/named.json', import.meta.url), 'utf8'))
+  const meta = JSON.parse(await readFile(new URL('../public/data/meta.json', import.meta.url), 'utf8'))
+  assert.equal(s.length / 6, meta.stars)
+  assert.ok(s.every(Number.isFinite))
+  const dist = (n) => { const i = named.findIndex((x) => x.name === n) * 6; assert.ok(i >= 0, n); return Math.hypot(s[i], s[i + 1], s[i + 2]) }
+  assert.equal(dist('Sol'), 0)
+  assert.ok(Math.abs(dist('Proxima Centauri') - 1.3) < 0.02)
+  assert.ok(Math.abs(dist('Sirius') - 2.64) < 0.03)
+  assert.ok(Math.abs(dist('TRAPPIST-1') - 12.4) < 0.5)
+  assert.equal(named.find((x) => x.name === 'TRAPPIST-1').planets.length, 7)
+  assert.ok(named.find((x) => x.name === 'Helvetios').planets) // 51 Pegasi b joined to its star
+  const planetsOf = (n) => named.find((x) => x.name === n)?.planets?.map((p) => p[0]).sort()
+  // Older catalog names for the same star are joined; the two stars of a real pair are not.
+  assert.deepEqual(planetsOf('K2-18'), ['K2-18 b', 'K2-18 c'])
+  assert.deepEqual(planetsOf('Kepler-138'), ['Kepler-138 b', 'Kepler-138 c', 'Kepler-138 d'])
+  assert.ok(planetsOf('XO-2N') && planetsOf('XO-2S'))
+  const planets = named.flatMap((x) => x.planets ?? []).map((p) => p[0])
+  assert.equal(new Set(planets).size, planets.length)
+  // The game uses the name as the star's identity, so no two may share one.
+  const names = Array.from({ length: meta.stars }, (_, i) => { const id = s[i * 6 + 5]; return named[i]?.name ?? (id > 0 ? `HIP ${id}` : `HYG ${-id}`) })
+  assert.equal(new Set(names).size, names.length)
+})
+
+test('imagined systems are the same every time and every planet is usable', () => {
+  const star = { id: 'u:1,2,3,0', name: 'Zora', absmag: 5 }
+  assert.deepEqual(imaginedPlanets(star), imaginedPlanets(star))
+  const all = [...solarPlanets(), ...imaginedPlanets(star), ...exoPlanets([['X b', null, null, null, null, null, null]], star)]
+  for (const p of all) {
+    for (const k of ['radius', 'mass', 'temp', 'a', 'period', 'gravity', 'angle']) assert.ok(Number.isFinite(p[k]) && (k === 'angle' || p[k] > 0), `${p.name} ${k}`)
+    for (const v of Object.values(environment(p))) assert.ok(typeof v === 'boolean' || Number.isFinite(v))
+  }
+  assert.ok(all.at(-1).guessed.includes('period'))
+  assert.ok(!exoPlanets([['Y b', 1, 1, 10, null, null, null]], star)[0].guessed.includes('period')) // measured
+  assert.equal(environment(all[2]).dome, false)
+  assert.equal(environment(all[4]).dome, true)
+})
+
+test('selection improves creatures and never goes backwards', () => {
+  const r = rng(7), env = environment(solarPlanets()[3])
+  let g = randomGenome(r), score = fitness(g, env).score
+  const first = score
+  for (let i = 0; i < 40; i++) {
+    const [best] = evolve(g, env, r)
+    assert.ok(best.score >= score)
+    g = best.genome; score = best.score
+  }
+  assert.ok(score > 0.9 && score > first, `${first} -> ${score}`)
+})
+
+test('children inherit whole genes from their parents', () => {
+  const child = breed(A, 'T'.repeat(24), () => 0.3) // 0.3: first parent every time, no mutation
+  assert.equal(child, A)
+  assert.ok(isGenome(breed(randomGenome(), randomGenome())))
+  assert.equal(cycleBase(A, 1), 'AC' + 'A'.repeat(22))
+  assert.equal(Object.keys(traits(A)).length, GENES.length)
+})
+
+test('every fact is reachable, unique and has three distinct answers', () => {
+  assert.equal(new Set(FACTS.map((f) => f.id)).size, FACTS.length)
+  for (const f of FACTS) assert.equal(new Set(f.a).size, 3, f.id)
+})
+
+test('Nova teaches, then asks later, then spaces out what is remembered', () => {
+  const b = newBrain()
+  let t = 1e12
+  assert.match(observe(b, { kind: 'visitPlanet', name: 'Mars', tags: ['Mars', 'planet'] }, t).say, /rust/)
+  observe(b, { kind: 'visitPlanet', name: 'Mars', tags: ['Mars', 'planet'] }, t) // teaches gravity
+  const soon = observe(b, { kind: 'visitPlanet', name: 'Mars', tags: ['Mars'] }, t + 1000)
+  assert.equal(soon.quiz, null)
+  t += 200e3
+  const { quiz } = observe(b, { kind: 'visitPlanet', name: 'Mars', tags: ['Mars'] }, t)
+  assert.equal(quiz.id, 'mars')
+  const due = b.facts.mars.due
+  assert.equal(answer(b, 'Rusty dust', t).right, true)
+  assert.ok(b.facts.mars.due > due)
+  assert.equal(answer(b, 'Rusty dust', t), null) // one answer per question
+  b.quiz = { id: 'mars', options: ['Rusty dust', 'It is on fire', 'Red plants'] }
+  assert.equal(answer(b, undefined, t), null) // not one of the choices: the question stays open
+  assert.equal(answer(b, 'made up', t), null)
+  assert.equal(b.quiz.id, 'mars')
+  assert.equal(answer(b, 'It is on fire', t).right, false)
+  assert.equal(b.facts.mars.box, 0)
+})
+
+test('missions follow interests and all can be finished', () => {
+  const b = newBrain()
+  for (let i = 0; i < 4; i++) observe(b, { kind: 'gene' })
+  assert.equal(favourite(b), 'life')
+  assert.equal(MISSIONS.find((m) => m.id === novaView(b).mission.id).topic, 'life')
+  for (let guard = 0; novaView(b).mission && guard < 900; guard++) {
+    observe(b, { kind: 'build', tags: [MISSIONS.find((m) => m.id === novaView(b).mission.id).tag] })
+  }
+  assert.equal(novaView(b).mission, null)
+})
+
+test('the universe refuses bad input', () => {
+  const u = new Universe()
+  const bad = [null, 5, {}, { t: 'life', world: 'w', genome: 'XYZ' }, { t: 'life', world: '__proto__', genome: A }, { t: 'build', world: 'w', kind: 'red', x: 99, y: 0, z: 0 },
+    { t: 'build', world: 'w', kind: 'bomb', x: 0, y: 0, z: 0 }, { t: 'build', world: 'w', kind: 'red', x: 0.5, y: 0, z: 0 }, { t: 'name', id: 'u:1', name: 'rude word' },
+    { t: 'name', id: 's:Sirius', name: 'x' }, { t: 'event', kind: 'seed' }, { t: 'answer', choice: 'x' }, { t: 'unbuild', world: 'nope', x: 0, y: 0, z: 0 }]
+  for (const m of bad) assert.deepEqual(u.handle(m), [], JSON.stringify(m))
+  assert.equal(u.state.brain.xp, 0)
+  assert.deepEqual(u.state.worlds, {}) // rejected messages leave no empty worlds behind
+})
+
+test('naming, life and building are shared, limited and survive a restart', () => {
+  let u = new Universe()
+  const name = nameChoices('u:1,2,3,0')[2]
+  assert.equal(u.handle({ t: 'name', id: 'u:1,2,3,0', name })[0].name, name)
+  assert.deepEqual(u.handle({ t: 'name', id: 'u:1,2,3,0', name: nameChoices('u:1,2,3,0')[0] }), []) // first name stands
+  for (let i = 0; i < LIMITS.creatures + 3; i++) u.handle({ t: 'life', world: 'w', genome: A })
+  assert.equal(u.world('w').creatures.length, LIMITS.creatures)
+  u.handle({ t: 'build', world: 'w', kind: 'dome', x: 1, y: 0, z: 1 })
+  assert.deepEqual(u.handle({ t: 'build', world: 'w', kind: 'red', x: 1, y: 0, z: 1 }), [])
+  u = new Universe(JSON.parse(JSON.stringify(u.state)))
+  assert.equal(u.snapshot().names['u:1,2,3,0'], name)
+  u.handle({ t: 'unbuild', world: 'w', x: 1, y: 0, z: 1 })
+  assert.equal(u.world('w').blocks.length, 0)
+})
+
+test('Nova gets sleepy once when the play limit is reached', () => {
+  const u = new Universe()
+  u.handle({ t: 'settings', playMinutes: 2 })
+  let t = new Date(2026, 0, 5, 12).getTime(), sleepy = 0
+  for (let i = 0; i < 8; i++, t += 40e3) sleepy += u.handle({ t: 'touch' }, t).filter((m) => m.mood === 'sleepy').length
+  assert.equal(sleepy, 1)
+  assert.match(u.handle({ t: 'settings', nickname: '<b>Al\u0000' })[0].settings.nickname, /^bAl$/)
+})
+
+test('camera-only play counts towards the limit, without earning anything', () => {
+  const u = new Universe()
+  u.handle({ t: 'settings', playMinutes: 2 })
+  let t = new Date(2026, 0, 5, 12).getTime(), sleepy = 0
+  for (let i = 0; i < 6; i++, t += 30e3) sleepy += u.handle({ t: 'active' }, t).filter((m) => m.mood === 'sleepy').length
+  assert.equal(sleepy, 1)
+  assert.equal(u.state.brain.xp, 0)
+})
+
+test('time away from the game does not count as play', () => {
+  const u = new Universe(), t = new Date(2026, 0, 5, 12).getTime()
+  u.handle({ t: 'active' }, t)
+  u.handle({ t: 'active' }, t + 30e3)
+  u.handle({ t: 'active' }, t + 630e3) // back after ten minutes
+  assert.equal(u.state.play.ms, 30e3)
+  u.handle({ t: 'active' }, t + 660e3)
+  assert.equal(u.state.play.ms, 60e3)
+})
+
+test('scanning remembers what was found on each world, and unknown events are ignored', () => {
+  const u = new Universe()
+  const first = u.handle({ t: 'scan', world: 'exo:X b', kinds: ['rock', 'tree', 'rock', 'gold'] })
+  assert.deepEqual(first.find((m) => m.t === 'world').world.found, ['rock', 'tree'])
+  assert.equal(u.state.brain.counts.discover, 2) // one for each new kind
+  u.handle({ t: 'scan', world: 'exo:X b', kinds: ['rock'] })
+  assert.equal(u.state.brain.counts.discover, 2)
+  assert.equal(u.state.brain.counts.scan, 2)
+  // Nothing nearby: Nova still notices, but no world is created for it.
+  assert.equal(u.handle({ t: 'scan', world: 'exo:Y b', kinds: [] }).length, 1)
+  assert.equal(u.state.worlds['exo:Y b'], undefined)
+  assert.deepEqual(u.handle({ t: 'event', kind: 'cheat' }), [])
+})
+
+test('each glow gem is collected once, and all of them finishes the world', () => {
+  const u = new Universe()
+  for (const bad of [-1, GEMS, 1.5, '2', undefined]) assert.deepEqual(u.handle({ t: 'collect', world: 'sol:Mars', i: bad }), [])
+  for (let i = 0; i < GEMS; i++) assert.equal(u.handle({ t: 'collect', world: 'sol:Mars', i }).some((m) => m.t === 'world'), true)
+  assert.deepEqual(u.handle({ t: 'collect', world: 'sol:Mars', i: 0 }), [])
+  assert.equal(u.state.brain.counts.gem, GEMS)
+  assert.equal(u.state.brain.counts.gemsAll, 1)
+})
+
+test('the logbook counts what was done and awards badges', () => {
+  const u = new Universe()
+  let log = logbook(novaView(u.state.brain), u.state.worlds, u.state.names)
+  assert.equal(log.badges.some((b) => b.earned), false)
+  for (let i = 0; i < GEMS; i++) u.handle({ t: 'collect', world: 'sol:Mars', i })
+  u.handle({ t: 'event', kind: 'land', tags: ['Earth'] })
+  log = logbook(novaView(u.state.brain), u.state.worlds, u.state.names)
+  const earned = log.badges.filter((b) => b.earned).map((b) => b.name)
+  assert.deepEqual(earned, ['First steps', 'Home planet', 'Clean sweep'])
+  assert.deepEqual(log.badges.find((b) => b.name === 'Gem hunter'), { name: 'Gem hunter', text: 'Find 10 glow gems', have: 6, need: 10, earned: false })
+  assert.equal(new Map(log.stats).get('Glow gems'), '6')
+})
+
+test('every fact has a quiz with three different answers, and every mission has a way to finish', () => {
+  assert.equal(new Set(FACTS.map((f) => f.id)).size, FACTS.length)
+  for (const f of FACTS) assert.equal(f.q && f.more && new Set(f.a).size, 3, f.id)
+  assert.equal(new Set(MISSIONS.map((m) => m.id)).size, MISSIONS.length)
+})
+
+test('the Mars mission needs a landing', () => {
+  const b = newBrain()
+  observe(b, { kind: 'visitPlanet', name: 'Mars', tags: ['planet', 'Mars'] })
+  assert.ok(!b.done.includes('mars'))
+  observe(b, { kind: 'land', name: 'Venus', tags: ['Venus'] })
+  assert.ok(!b.done.includes('mars'))
+  observe(b, { kind: 'land', name: 'Mars', tags: ['Mars'] })
+  assert.ok(b.done.includes('mars'))
+})
+
+test('starting over keeps what the grown-up switched off', () => {
+  const u = new Universe()
+  u.handle({ t: 'settings', voice: false, sound: false, motion: false, playMinutes: 30, nickname: 'Bee' })
+  u.handle({ t: 'build', world: 'w', kind: 'red', x: 0, y: 0, z: 0 })
+  const [state] = u.handle({ t: 'reset' })
+  assert.deepEqual(state.settings, { nickname: 'Explorer', voice: false, sound: false, motion: false, playMinutes: 30 })
+  assert.deepEqual(state.worlds, {})
+})
+
+test('our own moons can be landed on and keep a dome', async () => {
+  const { solarPlanets, environment } = await import('../src/shared/worlds.js')
+  const planets = solarPlanets(new Date('2026-01-01'))
+  const moons = planets.flatMap((p) => p.moons)
+  assert.deepEqual(moons.map((m) => m.id), ['sol:Moon', 'sol:Io', 'sol:Europa', 'sol:Titan'])
+  const moon = moons[0]
+  assert.ok(Math.abs(moon.gravity - 0.165) < 0.01) // about a sixth of Earth's
+  for (const m of moons) assert.equal(environment(m).dome, true)
+  const u = new Universe()
+  u.handle({ t: 'event', kind: 'land', name: 'The Moon', tags: ['Moon', 'rock'] })
+  const { logbook } = await import('../src/shared/log.js')
+  assert.ok(logbook(novaView(u.state.brain), u.state.worlds, u.state.names).badges.find((b) => b.name === 'Moon walker').earned)
+})
+
+test('a world id that every object has cannot reach the built-in of that name', () => {
+  const u = new Universe()
+  assert.deepEqual(u.handle({ t: 'unbuild', world: 'constructor', x: 0, y: 0, z: 0 }), [])
+  const [m] = u.handle({ t: 'collect', world: 'constructor', i: 0 })
+  assert.deepEqual(m.world, { creatures: [], blocks: [], gems: [0] })
+  assert.ok(Object.hasOwn(u.state.worlds, 'constructor'))
+  assert.equal(typeof Object.prototype.constructor.gems, 'undefined')
+})
+
+test('one scan that finds three new kinds counts three times', () => {
+  const u = new Universe()
+  u.handle({ t: 'scan', world: 'w', kinds: ['rock', 'crystal', 'tree'] })
+  assert.equal(u.state.brain.counts.discover, 3)
+  assert.equal(u.state.brain.counts.scan, 1)
+  u.handle({ t: 'scan', world: 'w', kinds: ['rock'] })
+  assert.equal(u.state.brain.counts.discover, 3)
+})
+
+test('redoing an older action does not count play time twice', () => {
+  const u = new Universe(), t0 = Date.UTC(2026, 0, 5, 12)
+  u.handle({ t: 'active' }, t0)
+  u.handle({ t: 'active' }, t0 + 60e3)
+  u.handle({ t: 'build', world: 'w', kind: 'red', x: 0, y: 0, z: 0 }, t0 + 30e3) // redone late
+  u.handle({ t: 'active' }, t0 + 90e3)
+  assert.equal(u.state.play.ms, 90e3)
+})
+
+test('experiments are answered from the world itself', () => {
+  const by = (p) => Object.fromEntries(experimentsFor(p).map((e) => [e.id, e]))
+  const mars = by(solarPlanets().find((p) => p.name === 'Mars'))
+  assert.equal(mars.jump.options[mars.jump.answer], 'Higher than on Earth')
+  assert.equal(mars.heat.options[mars.heat.answer], 'Colder than ice')
+  assert.equal(mars.size.options[mars.size.answer], 'Smaller than Earth')
+  assert.equal(mars.year.options[mars.year.answer], 'Longer')
+  const earth = by(solarPlanets().find((p) => p.name === 'Earth'))
+  for (const e of Object.values(earth)) assert.equal(e.answer, 1, e.id)
+  const moon = by(solarPlanets().find((p) => p.name === 'Earth').moons[0])
+  assert.equal(moon.year, undefined) // a moon goes around a planet, not a star
+  for (const p of solarPlanets()) for (const e of experimentsFor(p)) {
+    assert.ok(EXPERIMENTS.includes(e.id) && e.options.length === 3 && e.options[e.answer] && e.result, `${p.name} ${e.id}`)
+  }
+})
+
+test('Nova cheers an experiment whether the guess was right or wrong', () => {
+  const u = new Universe()
+  assert.deepEqual(u.handle({ t: 'experiment', id: 'nonsense', right: true }), [])
+  const wrong = u.handle({ t: 'experiment', id: 'jump', right: false }).find((m) => m.t === 'nova')
+  assert.match(wrong.say, /Surprise/)
+  const right = u.handle({ t: 'experiment', id: 'heat', right: true }).find((m) => m.t === 'nova')
+  assert.match(right.say, /right/)
+  const { counts } = novaView(u.state.brain)
+  assert.equal(counts.experiment, 2)
+  assert.equal(counts.goodGuess, 1)
+  assert.ok(u.state.brain.done.includes('test'))
+  assert.ok(logbook(novaView(u.state.brain)).badges.find((b) => b.name === 'Junior scientist').earned)
+})

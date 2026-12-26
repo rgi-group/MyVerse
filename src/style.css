@@ -1,0 +1,118 @@
+@import '@fontsource/baloo-2/latin-600.css';
+@import '@fontsource/baloo-2/latin-800.css';
+:root { color-scheme: light; --space: #0d0a14; --ink: #241a2e; --red: #ff5a36; --deep: #c93c1c; --yellow: #ffc933; --teal: #0f7d74; --line: #e4dfe9; --soft: #f3f0f6;
+  --l: max(14px, env(safe-area-inset-left)); --r: max(14px, env(safe-area-inset-right)); --b: max(14px, env(safe-area-inset-bottom)); --t: max(14px, env(safe-area-inset-top)) }
+* { box-sizing: border-box; min-width: 0 }
+[hidden] { display: none !important }
+html, body { height: 100%; margin: 0 }
+body { background: var(--space); color: var(--ink); font: 600 17px/1.35 'Baloo 2', ui-rounded, 'Trebuchet MS', sans-serif }
+h1, h2, h3, p { margin: 0 }
+h1, h2, h3, button, b { font-weight: 800 }
+h2 { font-size: 24px; line-height: 1.1 }
+.small { font-size: 14px; color: #5d5268 }
+.row { display: flex; flex-wrap: wrap; gap: 8px }
+button, input, select { font: inherit; color: inherit }
+button { min-height: 46px; padding: 6px 18px; border: 0; border-radius: 16px; background: var(--soft); box-shadow: inset 0 -4px #d9d2e0; cursor: pointer; touch-action: manipulation }
+button:active { transform: translateY(2px); box-shadow: inset 0 -2px #d9d2e0 }
+button.white { background: #fff }
+button.yellow { background: var(--yellow); box-shadow: inset 0 -4px #dba20f }
+button.red { background: var(--deep); color: #fff; box-shadow: inset 0 -4px #962a11 }
+button.teal { background: var(--teal); color: #fff; box-shadow: inset 0 -4px #095850 }
+button[aria-pressed=true] { background: var(--ink); color: #fff; box-shadow: inset 0 -4px #0b0710 }
+button:disabled { opacity: .5; cursor: default }
+:focus-visible { outline: 4px solid #4d8dff; outline-offset: 2px }
+input[type=search], input[type=text], input[type=number], select { width: 100%; min-height: 48px; padding: 6px 14px; border: 2px solid var(--line); border-radius: 14px; background: #fff }
+
+.game { overflow: hidden }
+#sky { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block }
+#labels { position: fixed; inset: 0; overflow: hidden; pointer-events: none }
+#labels button { position: absolute; left: 0; top: 0; min-height: 0; padding: 1px 9px; border-radius: 9px; background: #0d0a14b0; color: #fff; box-shadow: none; font-size: 14px; pointer-events: auto; white-space: nowrap }
+header { position: fixed; top: var(--t); left: var(--l); right: var(--r); display: flex; gap: 12px; align-items: flex-start; pointer-events: none }
+header button { pointer-events: auto; flex: none }
+#place { flex: 1; color: #fff; text-shadow: 0 1px 8px #0d0a14, 0 0 3px #0d0a14 }
+#place h1 { font-size: clamp(22px, 5vw, 38px); line-height: 1.05; overflow-wrap: anywhere }
+#place p { font-size: 15px }
+.tag { display: inline-block; padding: 0 9px; border-radius: 8px; font-size: 14px; background: var(--teal); color: #fff; text-shadow: none }
+.tag.made-up { background: var(--yellow); color: var(--ink) }
+
+#nova { position: fixed; left: var(--l); bottom: var(--b); width: min(430px, calc(100vw - 28px)); display: flex; align-items: flex-end; gap: 8px; pointer-events: none }
+#face { flex: none; width: 104px; height: 92px; padding: 0; background: none; box-shadow: none; pointer-events: auto }
+#face svg { width: 100%; display: block }
+.eyes { animation: blink 5s infinite; transform-origin: 80px 72px }
+@keyframes blink { 0%, 95%, 100% { transform: scaleY(1) } 97.5% { transform: scaleY(.08) } }
+#talk { flex: 1; background: #fff; border-radius: 20px 20px 20px 6px; padding: 10px 14px; pointer-events: auto; display: grid; gap: 6px }
+#talk .row:empty { display: none }
+#quiz p { flex-basis: 100% }
+#mission { font-size: 14px; color: #5d5268; border-top: 2px solid var(--line); padding-top: 5px }
+#mission b { color: var(--deep) }
+
+#card, #tools { position: fixed; right: var(--r); bottom: var(--b); width: min(350px, calc(100vw - 28px)); max-height: calc(100% - 110px); overflow: auto; background: #fff; border-radius: 24px; padding: 16px; display: grid; gap: 10px }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 0; font-size: 16px }
+dt { color: #5d5268 } dd { margin: 0; font-weight: 800 }
+#tools { transition: none }
+.pieces { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px }
+.pieces button { padding: 4px 2px; font-size: 14px; line-height: 1.1; min-height: 54px }
+.pieces i { display: block; width: 22px; height: 18px; border-radius: 5px; margin: 0 auto 3px; border: 1px solid #0002 }
+.gene { display: grid; grid-template-columns: 74px auto 1fr; gap: 8px; align-items: center; font-size: 15px; line-height: 1.1 }
+.gene span { display: flex; gap: 3px }
+.gene button { width: 38px; min-height: 40px; padding: 0; border-radius: 10px; color: #fff; font-size: 18px; box-shadow: inset 0 -3px #0003 }
+.A { background: #b3340f !important } .C { background: #1f62c4 !important } .G { background: #14775e !important } .T { background: #7a3f9d !important }
+.bar { height: 12px; border-radius: 6px; background: var(--line); overflow: hidden }
+.bar i { display: block; height: 100%; border-radius: 6px; background: var(--teal) }
+.brood { display: flex; align-items: flex-end; gap: 4px; height: 46px }
+.brood i { flex: 1; border-radius: 4px 4px 0 0; background: #cfc6d8 }
+.brood i.best { background: var(--red) }
+
+dialog { width: min(620px, calc(100vw - 24px)); max-height: calc(100% - 40px); border: 0; border-radius: 26px; padding: 20px; color: var(--ink) }
+dialog[open] { display: grid; gap: 12px; align-content: start }
+dialog::backdrop { background: #0d0a14b8 }
+dialog form { display: flex; justify-content: space-between; align-items: center; gap: 12px }
+#results { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px }
+#results button { text-align: left; padding: 8px 14px; line-height: 1.15 }
+#results small { display: block; font-weight: 600; font-size: 14px; opacity: .8 }
+
+@media (max-width: 820px) {
+  .game #nova { bottom: auto; top: calc(var(--t) + 74px); align-items: flex-start }
+  #face { width: 72px; height: 64px }
+  #talk { border-radius: 6px 20px 20px 20px; font-size: 16px }
+  #card, #tools { left: var(--l); width: auto; max-height: 46%; border-radius: 22px; padding: 14px }
+  [data-view=lab] #mission, [data-view=cell] #mission { display: none }
+}
+@media (prefers-reduced-motion: reduce) { .eyes { animation: none } }
+
+.app { background: var(--yellow); min-height: 100% }
+.app main { max-width: 560px; margin: 0 auto; padding: var(--t) 16px calc(var(--b) + 12px); display: grid; gap: 14px; text-align: center }
+.app #face { width: min(330px, 78vw); height: auto; margin: 6px auto 0; filter: none }
+.app #say { background: #fff; border-radius: 22px; padding: 14px 18px; font-size: 20px }
+.app section { background: #fff; border-radius: 24px; padding: 18px; display: grid; gap: 12px; text-align: left }
+.app .top { display: flex; justify-content: space-between; align-items: center; color: var(--ink); gap: 12px }
+.app .big { font-size: 34px; line-height: 1; font-weight: 800 }
+.app #quiz { justify-content: center }
+.app #quiz button { background: #fff }
+.stat { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 12px }
+.stat .bar { height: 18px; border-radius: 9px } .stat .bar i { border-radius: 9px }
+.app label { display: grid; gap: 4px } .app label.on { display: flex; align-items: center; gap: 12px; min-height: 44px }
+.app input[type=checkbox] { width: 28px; height: 28px; accent-color: var(--teal); flex: none }
+.app a { color: var(--ink) }
+
+#warp { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity .45s }
+#warp.on { opacity: 1 }
+#banner { position: fixed; left: 0; right: 0; top: 34%; padding: 0 20px; text-align: center; color: #fff; text-shadow: 0 1px 12px #0d0a14, 0 0 4px #0d0a14; pointer-events: none; opacity: 0; text-transform: uppercase }
+#banner b { display: block; font-size: clamp(24px, 6vw, 56px); font-weight: 600; letter-spacing: .28em; margin-right: -.28em; line-height: 1.15; overflow-wrap: anywhere }
+#banner span { display: inline-block; margin-top: 8px; padding-top: 6px; border-top: 2px solid #fffc; font-size: clamp(13px, 2.4vw, 18px); letter-spacing: .3em; margin-right: -.3em }
+#banner.show { animation: banner 4.6s both }
+@keyframes banner { 0% { opacity: 0; transform: translateY(10px) } 12%, 72% { opacity: 1; transform: none } 100% { opacity: 0 } }
+.finds { display: grid; gap: 6px; font-size: 15px; line-height: 1.25 }
+@media (max-width: 820px) { #banner { top: 44% } }
+@media (prefers-reduced-motion: reduce) { #warp { transition: none } #banner.show { animation-duration: 3s; animation-timing-function: steps(1) } }
+
+/* Logbook */
+#logbook { overflow: auto }
+#badges h3 { margin: 4px 0 10px; font-size: 20px }
+.badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px }
+.badge { display: grid; gap: 2px; align-content: start; padding: 10px 12px; border-radius: 16px; background: #efecf2; color: #5d5468; font-size: 14px; line-height: 1.25 }
+.badge b { font-size: 16px; color: var(--ink) }
+.badge.earned { background: var(--yellow); color: var(--ink); box-shadow: inset 0 -4px #dba20f }
+#unsaved { background: #fff3c4; color: #3a2a00; border: 2px solid #d99a00; border-radius: 14px; padding: 8px 14px; margin: 0; font-weight: 600 }
+#unsaved[hidden] { display: none }
+body[data-view] > #unsaved { position: fixed; top: calc(var(--t, 12px) + 64px); left: 50%; transform: translateX(-50%); max-width: calc(100vw - 28px); z-index: 5 }
