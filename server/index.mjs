@@ -51,7 +51,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       .then((ok) => {
         if (ok !== healthy) { healthy = ok; broadcast({ t: 'saved', ok }) }
         // A settings change whose own save failed is told once a later save has it on disk.
-        if (ok && owed) { broadcast(owed); owed = null }
+        if (ok && owed) { broadcast(latestSound(owed)); owed = null }
         return ok
       })
     return writing
@@ -117,6 +117,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     const text = JSON.stringify(msg)
     for (const c of wss.clients) if (c.readyState === 1) c.send(text)
   }
+  // Sound is told at once, so late news of an older save must not switch it back.
+  const latestSound = (m) => { m.settings.sound = universe.state.settings.sound; return m }
   function apply(msg) {
     const out = universe.handle(msg)
     if (out.length || msg.t === 'active') dirty = true
@@ -129,7 +131,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
         // A copy, so a later change cannot alter what this save is reported to hold.
         const copy = structuredClone(m), era = resets
         owed = null
-        save().then((ok) => { if (era !== resets) return; if (ok) broadcast(copy); else owed = copy })
+        save().then((ok) => { if (era !== resets) return; if (ok) broadcast(latestSound(copy)); else owed = copy })
       } else {
         // Starting over replaces the settings, so older settings news must not arrive after it.
         if (m.t === 'state') { resets++; owed = null }

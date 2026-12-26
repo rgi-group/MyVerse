@@ -9,12 +9,15 @@ export const EXPERIMENTS = ['jump', 'heat', 'size', 'year']
 export function experimentsFor(planet) {
   const guessed = (...keys) => keys.some((k) => planet.guessed?.includes(k))
   const c = Math.round(planet.temp - 273)
+  // The game stops gravity at 6 so that a jump is still a jump. The explanation uses the real pull.
+  const pull = planet.mass && planet.radius ? Math.max(planet.gravity, planet.mass / planet.radius ** 2) : planet.gravity
+  const capped = pull > planet.gravity * 1.05
   const list = [
     {
       id: 'jump', q: 'How high will you jump here?', test: 'Jump to test it',
       options: ['Higher than on Earth', 'About the same', 'Lower than on Earth'],
       answer: three(planet.gravity, 0.8, 1.25),
-      result: `Gravity here pulls ${round(planet.gravity)} times as hard as on Earth. ${['Less pull means a higher jump.', 'That is close to home, so you jump about the same.', 'More pull means a lower jump.'][three(planet.gravity, 0.8, 1.25)]}`,
+      result: `Gravity here pulls ${round(pull)} times as hard as on Earth. ${['Less pull means a higher jump.', 'That is close to home, so you jump about the same.', 'More pull means a lower jump.'][three(planet.gravity, 0.8, 1.25)]}${capped ? ` You could not really jump at all, so the game only pulls ${round(planet.gravity)} times as hard.` : ''}`,
       guess: guessed('mass', 'size'),
     },
     {

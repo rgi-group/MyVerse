@@ -174,7 +174,7 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
   // The ship can change shape into a rover and carry the explorer.
   const rover = roverMesh()
   rover.visible = false
-  let riding = false
+  let riding = false, drove = false, left = 0
   scene.add(ship, explorer, drone, rover)
   let landing = calm ? 1 : 0, goal = null, heading = 0, stride = 0, lift = 0, rise = 0
   // Real gravity decides the jump. Very weak gravity is held back a little, so a jump does not last all day.
@@ -352,10 +352,12 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
         moving = true
       } else if (goal) {
         step.set(goal.x - p.x, 0, goal.z - p.z)
-        if (step.length() < 0.35) goal = null; else { step.normalize(); moving = true }
+        left = step.length()
+        if (left < 0.35) goal = null; else { step.normalize(); moving = true }
       }
       if (moving) {
-        const pace = riding ? 15 : 7, nx = p.x + step.x * dt * pace, nz = p.z + step.z * dt * pace, d = Math.hypot(nx, nz), k = d > reach ? reach / d : 1
+        // A tapped spot is never overshot, however fast the rover or slow the frame.
+        const pace = Math.min((riding ? 15 : 7) * dt, goal ? left : Infinity), nx = p.x + step.x * pace, nz = p.z + step.z * pace, d = Math.hypot(nx, nz), k = d > reach ? reach / d : 1
         p.x = nx * k; p.z = nz * k
         heading = Math.atan2(step.x, step.z)
         stride += dt * 11
@@ -379,7 +381,10 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
       explorer.userData.legs.forEach((l, i) => { l.rotation.x = moving ? Math.sin(stride + i * Math.PI) * 0.7 : 0 })
       rover.position.copy(p)
       rover.rotation.y = explorer.rotation.y
-      if (riding && moving) for (const w of rover.userData.wheels) w.rotation.x += dt * 30
+      if (riding && moving) {
+        for (const w of rover.userData.wheels) w.rotation.x += dt * 30
+        if (!drove) { drove = true; hooks.onDrive?.() }
+      }
       side.set(Math.cos(explorer.rotation.y) * 0.8, (riding ? 2.75 : 1.95) + Math.sin(time * 2.2) * 0.12, -Math.sin(explorer.rotation.y) * 0.8).add(p)
       drone.position.lerp(side, Math.min(1, dt * 4))
       drone.rotation.y = explorer.rotation.y

@@ -93,7 +93,7 @@ test('a save that fails is reported, not hidden', async () => {
   const phone = connect(app.port)
   await phone.until((m) => m.t === 'state')
   await rm(dir, { recursive: true })
-  phone.send(JSON.stringify({ t: 'settings', motion: false }))
+  phone.send(JSON.stringify({ t: 'settings', motion: false, sound: false }))
   // Everyone is told the save is healthy when they connect, then told when it stops being so.
   await phone.until((m) => m.t === 'saved' && !m.ok)
   // The setting was not saved, so nobody is told that it changed.
@@ -101,7 +101,7 @@ test('a save that fails is reported, not hidden', async () => {
   assert.equal((await late.until((m) => m.t === 'saved')).ok, false)
   assert.equal(phone.seen.some((m) => m.t === 'settings'), false)
   // Sound is the one thing the game is told at once, so switching it off is never ignored.
-  assert.equal(phone.seen.find((m) => m.t === 'sound').sound, true)
+  assert.equal(phone.seen.find((m) => m.t === 'sound').sound, false)
   await assert.rejects(app.close(), /could not be saved/i)
 })
 

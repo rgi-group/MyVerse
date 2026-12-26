@@ -47,7 +47,7 @@ Every place carries a Real or Imagined tag. A full 1:1 copy of our galaxy is not
 | The sizes, gravity and coldness of the Moon, Io, Europa and Titan | The shape of the hills on every world, and how big a moon's planet looks from its ground |
 | Sky and ground colours on our own rocky planets, roughly | Plants and crystals on other worlds, and the neighbour planets drawn huge in their skies |
 | | The coloured mist behind each star system. Real space is black |
-| The answers to Nova's experiments, taken from each world's own numbers (marked when a number is a scientist's guess) | A ship that changes shape, and shrinking to fit inside a cell |
+| The answers to Nova's experiments on real worlds, taken from each world's own numbers (marked when a number is a scientist's guess). Where the real pull is over 6 times Earth's, the answer gives the real number and says the game pulls less | The answers on imagined worlds, a ship that changes shape, and shrinking to fit inside a cell |
 | The parts of a cell: skin, nucleus, DNA, power stations and builders | The creature the cell belongs to, and DNA short enough to see every letter |
 | How strongly each world pulls when you jump (a guess where a planet's mass or size is not yet measured) | Glow gems |
 

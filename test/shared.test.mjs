@@ -308,3 +308,11 @@ test('Nova cheers an experiment whether the guess was right or wrong', () => {
   assert.ok(u.state.brain.done.includes('test'))
   assert.ok(logbook(novaView(u.state.brain)).badges.find((b) => b.name === 'Junior scientist').earned)
 })
+
+test('an experiment tells the real pull where the game holds gravity back', () => {
+  const heavy = experimentsFor({ gravity: 6, mass: 2000, radius: 12.5, temp: 400, period: 9000 }).find((e) => e.id === 'jump')
+  assert.match(heavy.result, /13 times/)
+  assert.match(heavy.result, /only pulls 6 times/)
+  const mars = experimentsFor(solarPlanets().find((p) => p.name === 'Mars')).find((e) => e.id === 'jump')
+  assert.doesNotMatch(mars.result, /only pulls/)
+})

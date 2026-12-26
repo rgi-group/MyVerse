@@ -81,6 +81,7 @@ const link = connect((m) => {
     if (m.say && touched && state.settings.voice && !state.body) speak(m.say)
   } else if (m.t === 'sound') {
     setSound(m.sound)
+    if (m.sound && touched) mood(moodSeed())
   } else if (m.t === 'saved') {
     $('unsaved').hidden = m.ok
   } else if (m.t === 'named') {
@@ -215,7 +216,7 @@ function through(colour, change) {
   busy = true
   $('warp').style.background = colour
   $('warp').classList.add('on')
-  setTimeout(() => { busy = false; change(); $('warp').classList.remove('on') }, 470)
+  setTimeout(() => { busy = false; try { change() } finally { $('warp').classList.remove('on') } }, 470)
 }
 function enterSystem() {
   planets = here.id === 's:Sol' ? solarPlanets() : here.planets ? exoPlanets(here.planets, here) : imaginedPlanets(here)
@@ -246,7 +247,7 @@ function land() {
     jumped = false
     tests = { list: experimentsFor(p), at: 0, guess: null, shown: false }
     riding = rode = false
-    surface = createSurface(canvas, planet, tempColour(starTemp(here.ci)), planets, { onGem: (i) => link.send({ t: 'collect', world: planet.id, i }), onJump: noteJump })
+    surface = createSurface(canvas, planet, tempColour(starTemp(here.ci)), planets, { onGem: (i) => link.send({ t: 'collect', world: planet.id, i }), onJump: noteJump, onDrive: () => { if (!rode) { rode = true; link.send({ t: 'event', kind: 'ride' }) } } })
     surface.sync(world())
     setView('surface')
     announce(planetName(planet), TYPE_LABEL[planet.type])
@@ -255,7 +256,7 @@ function land() {
   })
 }
 $('back').onclick = () => {
-  if (view === 'cell') { lab = createLab(canvas); lab.show(draft.genome); setView('lab') } else if (view === 'lab') { draft = null; setView('surface') } else if (view === 'surface') through('#0d0a14', () => { chosen = planet; system.focus(orbitOf(planet)); setView('system') }); else if (!busy) { chosen = here; setView('galaxy') }
+  if (view === 'cell') { lab = createLab(canvas); lab.show(draft.genome); setView('lab'); freed(world()) } else if (view === 'lab') { draft = null; setView('surface') } else if (view === 'surface') through('#0d0a14', () => { chosen = planet; system.focus(orbitOf(planet)); setView('system') }); else if (!busy) { chosen = here; setView('galaxy') }
 }
 
 // ---- Cards ------------------------------------------------------------------------------
@@ -318,7 +319,8 @@ function testPanel() {
     el('div', { className: 'row' }, e.options.map((o, i) => button(o, '', () => { t.guess = i; drawTools() }))))
   if (!t.shown) return el('div', {}, el('h2', { textContent: e.q }), el('p', { textContent: `Your guess: ${e.options[t.guess]}. Now let us test it!` }),
     button(e.test, 'red', () => {
-      if (e.id === 'jump' && surface.jump()) noteJump()
+      // The jump is the test, so wait until the explorer can really jump.
+      if (e.id === 'jump') { if (!surface.jump()) return; noteJump() }
       play('scan')
       t.shown = true
       link.send({ t: 'experiment', id: e.id, right: t.guess === e.answer })
@@ -326,7 +328,7 @@ function testPanel() {
     }))
   const right = t.guess === e.answer
   return el('div', {}, el('h2', { textContent: right ? 'Your guess was right!' : `It is: ${e.options[e.answer]}` }),
-    el('p', {}, badge(true), ` ${e.result}${e.guess ? ' Nobody has been here to measure, so this number is a careful guess by scientists.' : ''}`),
+    el('p', {}, badge(planet.real), ` ${e.result}${!planet.real ? ' This world is imagined, and so are its numbers.' : e.guess ? ' Nobody has been here to measure, so this number is a careful guess by scientists.' : ''}`),
     button(t.at + 1 < t.list.length ? 'Next experiment' : 'Done', 'yellow', () => { t.at++; t.guess = null; t.shown = false; drawTools() }))
 }
 // The ship changes shape into a rover and back.
@@ -334,7 +336,6 @@ function ride() {
   riding = surface.ride(!riding)
   play('fly')
   announce(riding ? 'Rover' : 'Ship', riding ? 'Your ship changed shape' : 'Your ship is back on its feet')
-  if (riding && !rode) { rode = true; link.send({ t: 'event', kind: 'ride' }) }
   drawTools()
 }
 
@@ -431,7 +432,9 @@ function drawLab() {
 
 // The ship shrinks and flies inside one cell of the creature on the stand.
 function shrink() {
+  const mine = draft
   through('#3fb7a6', () => {
+    if (view !== 'lab' || draft !== mine) return // the player left the lab while the ship was shrinking
     cell = createCell(canvas, draft.genome)
     part = null
     setView('cell')
