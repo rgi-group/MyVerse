@@ -1,48 +1,97 @@
 # Building Nova's body
 
-**Status:** the sketch compiles for an Arduino Nano and the Pi's side of the serial link is tested against a simulated port. Neither has run on real hardware yet. Do the bench test below before putting anything in a case.
+**Status:** the sketch compiles for an Arduino Nano (about half its memory), its stop rules were run on a computer against pretend sensors, and the Pi's side of the serial link is tested against a simulated port. **None of it has run on real hardware.** Do the bench test below before closing the body, and before a child plays with it.
 
-The Raspberry Pi runs the game server and Nova's brain. The Arduino handles movement, lights and touch.
+Nova is a small rolling creature: two hidden wheels, a head that turns and nods, two ears and a tail. It has no camera and no microphone.
+
+The Raspberry Pi runs the game server, Nova's brain and Nova's voice. The Arduino handles the wheels, servos, eyes and every safety sensor, so Nova still stops at an edge if the Pi hangs.
+
+**Hard floors only, and never near stairs until the stair sensors have passed the bench test.** Even then, a grown-up stays close and closes off any stairs.
 
 ## Parts
 
+The printable body's own list has the screws, filament and printed parts. These are the electronics.
+
 | Part | Notes |
 |---|---|
-| Raspberry Pi 4 or 5, 2 GB or more, with its official power supply | |
+| Raspberry Pi Zero 2 W and microSD card | Also a micro-USB OTG adapter, to plug the Nano in |
 | Arduino Nano (ATmega328P, new bootloader) | Many cheap clones have the old bootloader. It can get stuck restarting when the sketch's watchdog resets the board, until USB is unplugged, so replace it with Optiboot first |
 | PCA9685 16-channel servo board | |
-| 4 × MG90S micro servos | Head turn, head tilt, two arms |
-| 16 WS2812B LEDs | Two groups of 4 for the eyes, 8 for the heart, chained in that order |
-| 2 × TTP223 touch pads | Work through a thin printed wall |
-| 5 V, 3 A USB-C supply for servos and LEDs, safety-marked and short-circuit protected | Separate from the Pi's supply |
-| USB-C power-only inlet board (5 V only) | In place of a barrel socket, which would also fit 9, 12 and 19 V adapters |
-| Small USB speaker with no battery inside | Pi 5 has no headphone socket. Many small speakers hide a lithium cell: avoid those |
+| 5 × MG90S micro servos | Head turn, head nod, two ears, tail |
+| DRV8833 motor driver board **with AISEN and BISEN brought out** | Many small boards join these to ground inside. Then the stuck-wheel stop cannot work |
+| 2 × 0.33 Ω, 0.5 W resistors and 2 × 1 kΩ resistors | They measure motor current. They also make the driver hold each motor under about 0.6 A |
+| 2 × N20 gear motors, 6 V, 1:100, with 50 mm wheels | |
+| 6 × VL53L1X distance sensor boards that accept 5 V, with an XSHUT pin | Two look ahead. Four look down: one at each front corner and one behind each wheel |
+| MPU-6050 tilt sensor board that accepts 5 V | Flat on the tray, chip side up |
+| 2 × single WS2812B LED boards | The eyes |
+| 28 mm speaker and MAX98357 amplifier board | |
+| 2 × UWB radio boards and a wrist tag | For following. **The software that reads them is not written yet** |
+| USB power bank, 5 V, 2.4 A or more, safety-marked | A whole one, as bought. Never loose cells |
+| Power button, reached from outside | Switches the 5 V from the power bank to both fuses, so it must be rated for 3 A |
+| 2 A fuse and 1 A fuse, each in an insulated holder | |
 | 470 Ω resistor, 1 kΩ resistor, 1000 µF 16 V capacitor | |
-| 2.5 A fuse and 1 A fuse, each in an insulated in-line holder | A 4 A fuse on a 4 A supply would probably never blow |
-| 0.5 mm² wire for the servo feed, heat-shrink, braided sleeve for the neck wires | |
-| 18 × M12 steel washers (37 × 3 mm) | Ballast in the foot, so Nova is harder to tip |
 
 ## Wiring
 
 | From | To |
 |---|---|
-| Nano USB | Pi USB (power and data) |
-| Nano A4 / A5 | PCA9685 SDA / SCL |
-| Nano D7 | PCA9685 OE, with 1 kΩ from OE to 5 V so servos stay limp during start-up |
-| Nano 5V | PCA9685 VCC |
-| Nano D6 | 470 Ω, then first LED data in |
-| Nano D2 / D3 | Head / tummy touch pad signal |
-| Inlet 5 V, split within 5 cm of the inlet into the two fuse holders | 2.5 A fuse, then 0.5 mm² wire to PCA9685 V+ with the capacitor across it. 1 A fuse, then LED 5 V and touch pad VCC |
+| Power bank 5 V | Power button, then split at once into the two fuse holders |
+| **2 A fuse** | PCA9685 V+ (with the capacitor across it) and DRV8833 VM |
+| **1 A fuse** | Raspberry Pi 5 V, eye LEDs, amplifier |
 | **All grounds** | **Joined together** |
-| PCA9685 channels 0, 1, 2, 3 | Head turn, head tilt, left arm, right arm |
+| Nano USB | Pi USB data port, through the OTG adapter (power and data) |
+| Nano 5V | PCA9685 VCC, the six distance sensors, the tilt sensor, DRV8833 nSLEEP (often marked EEP or SLP) |
+| Nano A4 / A5 | SDA / SCL of the PCA9685, the six distance sensors and the tilt sensor |
 
-Never power servos from the Pi or the Nano.
+The servo and motor fuse is 2 A so that it blows before the power bank's 2.4 A limit is reached. Never fit a larger one, and never power servos or motors from the Pi or the Nano.
+
+Do not join the Pi's own SDA and SCL pins to these. This bus runs at 5 V and would damage the Pi.
+
+| Nano pin | Goes to |
+|---|---|
+| D9 / D10 | DRV8833 AIN1 / AIN2: **left wheel** |
+| D3 / D11 | DRV8833 BIN1 / BIN2: **right wheel** |
+| A6 / A7 | AISEN / BISEN, each through 1 kΩ. Each of AISEN and BISEN also goes to ground through its 0.33 Ω resistor |
+| D2 / D4 | XSHUT of the front distance sensors, left / right |
+| D5 / D8 | XSHUT of the front stair sensors, left / right |
+| D12 / A0 | XSHUT of the stair sensors behind the wheels, left / right |
+| D6 | 470 Ω, then the first eye LED's data in, then on to the second eye |
+| D7 | PCA9685 OE, with 1 kΩ from OE to 5 V so servos stay limp during start-up |
+| D0 / D1 | Leave free: they are the USB serial link |
+| D13, A1, A2, A3 | Free |
+
+Left and right are Nova's own.
+
+| PCA9685 channel | Servo | Moves |
+|---|---|---|
+| 0 | Head turn | 40° each way |
+| 1 | Head nod | 10° each way |
+| 2 | Right ear | 30° each way |
+| 3 | Left ear | 30° each way |
+| 4 | Tail | 35° each way |
+
+| Pi pin | Amplifier |
+|---|---|
+| GPIO 18 / 19 / 21 | BCLK / LRC / DIN |
+
+## What each sensor does
+
+All of this happens in the Arduino, with no help from the Pi. If any sensor stops answering for a fifth of a second, the wheels stay off.
+
+| Sensor | What Nova does |
+|---|---|
+| Four stair sensors | Floor more than 60 mm away under any one is an edge. The wheels brake at once and will not turn toward that side. Rolling away from it still works |
+| Two front distance sensors | Slows down under 50 cm. No forward motion under 25 cm; it can still turn or back away. They can miss glass, thin chair legs and things below them |
+| Tilt sensor | Leaning about 25° or more for a tenth of a second stops the wheels. So does no floor under all four corners, which means it was picked up |
+| Motor current | A motor drawing more than about 0.35 A for half a second is stuck. Both motors rest for 3 seconds. A weakly driven wheel can be stuck without being noticed, but then it barely pushes |
+
+There is nothing looking behind for obstacles, only for edges.
 
 ## The printed body
 
-The printable body is a separate 3D design: <https://claude.ai/artifact/K82xgNaQP2R75de8UXmVJm> (private to the owner unless shared). It has the print files, the list of what to buy and step-by-step assembly. It is about 215 mm tall and 1.2 kg with ballast, printed in PETG with a TPU antenna, and needs a 180 × 180 mm bed.
+The printable body is a separate 3D design: <https://claude.ai/artifact/K82xgNaQP2R75de8UXmVJm> (private to the owner unless shared). It has the print files, the shopping list and step-by-step assembly, with steps for grown-ups and for children.
 
-Nothing has been printed or tested yet. The servo pockets, screw sizes and the inlet board's size are guesses, so print one arm and the neck post first. Have someone who knows electronics check the wiring before first power-up, and someone qualified check the whole design before a child uses it.
+Nothing has been printed or tested yet, and the sizes of bought parts are guesses, so do its three test prints first. Have someone who knows electronics check the wiring before first power-up, and someone qualified check the whole design before a child uses it.
 
 ## Arduino
 
@@ -54,7 +103,7 @@ pio run -t upload
 
 ## Raspberry Pi
 
-On Raspberry Pi OS 64-bit, with Node 22.12 or newer installed:
+On Raspberry Pi OS Lite 64-bit, with Node 22.12 or newer installed:
 
 ```sh
 sudo apt install espeak-ng
@@ -63,6 +112,10 @@ npm install && npm run build
 ls /dev/serial/by-id/          # find the Nano
 NOVA_SERIAL=/dev/serial/by-id/<name> NOVA_SPEECH=1 npm start
 ```
+
+The Zero 2 W has only 512 MB of memory. If `npm run build` stops part-way, build on a computer and copy the `dist` folder over.
+
+For the speaker, add `dtoverlay=max98357a,no-sdmode` to `/boot/firmware/config.txt` and restart.
 
 Open the game by the Pi's IP address or its own name, such as `raspberrypi.local`. If your router gives it a different name, also set `MYVERSE_HOST=<that name>`. Other names are refused, so that a website cannot pose as the Pi.
 
@@ -87,16 +140,22 @@ WantedBy=multi-user.target
 
 ## Bench test, in this order
 
-1. Nano only, inlet unplugged. Open a serial monitor at 9600 baud. It prints `R`.
-2. Leave the 2.5 A servo fuse out and plug in the inlet, so only the 1 A branch is live. Touch pads print `T head` and `T tummy`. Send `M love`; the eyes turn pink.
-3. Unplug, fit the 2.5 A fuse, plug in. One servo with no arm fitted. Send `M happy`, then `E 1` at least every 5 seconds. It should move gently, then go limp when you stop. Send `M happy`, `E 1`, then `E 0`: it should go limp at once.
-4. Send `M happy` once, then keep sending only `E 1`. After 20 seconds it should go limp by itself, and move again after the next `M` command or touch.
-5. Fit the arms at 90 degrees. Tighten `LOW_LIMIT` and `HIGH_LIMIT` in `nova.ino` so nothing touches the case.
-6. Connect the Pi.
+Keep the wheels off the table, on a block, until step 9.
+
+1. Nano only, on a computer's USB, power bank off. Open a serial monitor at 9600 baud. It prints `R`, then `X fault`, because no sensor is connected.
+2. Connect the six distance sensors and the tilt sensor. Hold the tray level, 15 mm above a table that all four stair sensors can see. Restart the Nano: `X fault` should not come back. If it does, one sensor is not answering.
+3. Turn the tray over for a second: `X tilt`, then `X ok` about 2 seconds after you put it back. If it says `X tilt` when level, the tilt sensor is upside down.
+4. **Stair sensors, one at a time.** Slide each corner past the table's edge: `X stair` each time. Try the darkest and the shiniest floor you have: a floor it cannot see also counts as an edge, which is safe but stops Nova. These sensors are made for 40 mm and more, so check that they read a floor 15 mm away as near. If they do not, do not drive.
+5. Leave the 2 A fuse out and switch the power bank on. Send `M love`; the eyes turn pink.
+6. Switch off, fit the 2 A fuse, switch on. One servo, with no ear, tail or head on it. Send `M happy`, then `E 1` at least every 5 seconds. It should move gently, then go limp when you stop. Send `M happy`, `E 1`, then `E 0`: it should go limp at once. After 20 seconds of only `E 1` it should go limp by itself, until the next `M`.
+7. Fit the ears, tail and head at 90 degrees. Servos differ in how far they turn, so check that nothing touches the body and tighten `LOW_LIMIT` and `HIGH_LIMIT` in `nova.ino` if it does. If the ears go down when Nova is curious, or the head nods the wrong way, change the sign in `move()`.
+8. Wheels, still in the air but with the stair sensors seeing a surface. Send `E 1` and `W 30 30` together, twice a second. Both wheels should turn forward; if one does not, swap that motor's two wires. Check `W 30 0` turns the left one. Stop sending: they stop within a second. Put your hand 20 cm in front: they stop, and it prints `X near`. With gloves on, hold a tyre still: both stop within about a second and it prints `X stall`. If that never happens lower `STUCK` in `nova.ino`; if it happens on its own, raise it.
+9. On a hard floor, with your hand ready: it should stop before a wall. Then test an edge: a sturdy low platform about 10 cm high, with cushions all round. Drive at the edge forwards, backwards and at a slant from each side. It must stop ten times out of ten, at the fastest the app can drive it. If it is not ten, lower `WHEEL_TOP` and start again.
+10. Connect the Pi and close the body.
 
 ## Serial protocol
 
-9600 baud, one command per line.
+9600 baud, one command per line, at most 23 characters.
 
 | To the Arduino | Meaning |
 |---|---|
@@ -104,32 +163,35 @@ WantedBy=multi-user.target
 | `S 1` / `S 0` | Started / stopped talking |
 | `E 1` | Movement allowed for the next 5 seconds. The Pi repeats it every 2 seconds |
 | `E 0` | Movement off at once. Also repeated, in case a line is lost |
+| `W 40 40` | Left and right wheel, -100 to 100, for the next half second |
 
 | From the Arduino | Meaning |
 |---|---|
 | `R` | Ready |
-| `T head`, `T tummy` | Touched |
+| `X stair` | Stopped at an edge |
+| `X near` | Wants to go forward, but something is in the way |
+| `X tilt` | Tipped over or picked up |
+| `X stall` | A wheel is stuck |
+| `X fault` | A sensor is not answering |
+| `X ok` | All well again for 2 seconds. After `X stall`, only turning wheels count |
+
+An `X` line is repeated every 2 seconds while its cause lasts. The Pi also understands `T head`, for a body with a touch pad. This one has none.
+
+## Driving and following
+
+The companion app has a "Drive Nova" pad and a "Follow me" button. The pad stays hidden until a grown-up ticks "Robot may drive around" in the settings, which starts switched off.
+
+- The robot moves only while an arrow is held. The app repeats `{t:'drive', x, y}` five times a second; the Pi turns each into a `W` line, never above 60, and never more than 25 either side of the middle speed, so it does not spin fast. The Arduino has its own, slightly higher, limit on turning and changes speed gradually.
+- Besides the sensors, three things stop the wheels by themselves: the Pi after half a second without a drive message, the Arduino after half a second without a `W` line, and the Arduino whenever "may move" (`E 1`) is off or five seconds old.
+- When Nova stops itself, the Pi sends `{t:'roam', stop: 'stair'}` (or another reason, or `null`). The companion shows the reason under the pad and Nova says it, at most once every 15 seconds for the same reason.
+- Following uses a wrist tag and no camera. The Pi's `body.seen(bearing, metres)` steers toward the tag, stops about an arm's length away, and stops if the tag is silent for a second. An edge, a tilt, a stuck wheel or a silent sensor ends following until someone presses "Follow me" again. Something in the way only makes it wait.
+- **Following does not work yet.** It needs a wrist-tag reader that is not written. Until one is passed to `createBody({ tag })`, the button stays hidden and the app says following is not set up.
 
 ## Safety
 
-- An adult builds it. Small parts, magnets and wires stay inside a screwed case.
-- Leave no gap a finger can enter where head or arms move.
-- The servos let go 20 seconds after the last mood, speech or touch, so one held still by a hand should not heat up for long. This change has not been compiled or run yet.
-- Do not leave Nova powered with nobody around, and keep drinks away from it.
-- Use a mains supply at first. Do not add a lithium battery without a protected pack and charger.
+- An adult builds it. Small parts and wires stay inside a screwed body. The wrist tag has a coin cell, which is very dangerous if swallowed: keep its lid screwed shut.
+- Leave no gap a finger can enter at the wheels, neck, ears or tail. Keep long hair and strings away from the wheels.
+- Hard floors and thin mats only. Not on tables, and not near stairs or water.
+- The servos let go 20 seconds after the last mood or speech, so one held still by a hand should not heat up for long.
+- Switch it off with its button when nobody is around. Take the power bank out to charge it.
 - This is a home project. Selling or giving it away as a toy needs safety testing (for example CPSIA and ASTM F963 in the US, EN 71 and CE in Europe).
-
-## Driving and following (new wheeled body, not yet built)
-
-The companion app has a "Drive Nova" pad and a "Follow me" button. Both stay hidden until a grown-up ticks
-"Robot may drive around" in the settings, which starts switched off.
-
-- The robot moves only while an arrow is held. The app repeats `{t:'drive', x, y}` five times a second; the Pi turns
-  each into `W left right` (-100 to 100, never above 60) for the Arduino.
-- Three things stop the wheels by themselves: the Pi after half a second without a drive message, the Arduino after
-  half a second without a `W` line, and the Arduino whenever "may move" (`E 1`) is off or five seconds old.
-- Following uses a wrist tag and no camera. The Pi's `body.seen(bearing, metres)` steers toward the tag, stops about
-  an arm's length away, and stops if the tag is silent for a second. **Nothing reads a tag yet**: until a tag reader
-  is chosen and passed to `createBody({ tag })`, the app says following is not set up.
-- Not done: the wheel pins in `firmware/nova/nova.ino` are a first guess, the sketch has not been compiled since
-  this change, and there is no obstacle or stair-edge stop yet. Do not drive it near stairs.

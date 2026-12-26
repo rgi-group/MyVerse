@@ -1,17 +1,28 @@
 // Talks to Nova's body: an Arduino over USB serial, and optionally espeak-ng for a voice.
 // Line protocol, documented in docs/robot.md. With no Arduino everything still runs.
 import { spawn } from 'node:child_process'
+import { STOPS } from '../src/shared/stops.js'
 
 export const MOODS = ['happy', 'curious', 'wow', 'love', 'think', 'sleepy']
 
-export async function createBody({ path, speech, log, onTouch, onStatus, Serial, tag }) {
-  let port = null, ready = false, closed = false, retry = null, talking = null, talkTimer = null, motion = true, roam = false, following = false, halt = null, heard = null
+export async function createBody({ path, speech, log, onTouch, onStatus, onEvent = () => {}, Serial, tag }) {
+  let port = null, ready = false, closed = false, retry = null, talking = null, talkTimer = null, motion = true, roam = false, following = false, halt = null, heard = null, reason = null
   const SerialPort = Serial ?? (path ? (await import('serialport').catch(() => null))?.SerialPort : null)
   if (path && !SerialPort) log('The serialport package is not installed, so the robot body is off.')
 
   const send = (line) => { if (ready) port.write(`${line}\n`) }
   const allow = () => send(`E ${motion ? 1 : 0}`)
   const setReady = (v) => { if (ready !== v) { ready = v; onStatus(v) } }
+
+  // The Arduino has already stopped the wheels by itself. "why" is null once all is well again.
+  // It repeats itself, so only news is passed on.
+  function stopped(why) {
+    const ends = following && why !== null && why !== 'near' // waiting for someone to step aside is fine
+    if (ends) stop()
+    if (!ends && why === reason) return
+    reason = why
+    onEvent(why)
+  }
 
   function open() {
     if (closed || !SerialPort) return
@@ -32,8 +43,10 @@ export async function createBody({ path, speech, log, onTouch, onStatus, Serial,
       const lines = buffer.split('\n')
       buffer = lines.pop()
       for (const line of lines.map((l) => l.trim())) {
-        if (line === 'R') { setReady(true); allow() }
+        if (line === 'R') { setReady(true); allow(); stopped(null) } // switched on again, so a fresh start
         if (line.startsWith('T ')) onTouch(line.slice(2))
+        if (line === 'X ok') stopped(null)
+        else if (line.startsWith('X ') && Object.hasOwn(STOPS, line.slice(2))) stopped(line.slice(2))
       }
     })
     mine.open((e) => {
@@ -47,11 +60,13 @@ export async function createBody({ path, speech, log, onTouch, onStatus, Serial,
 
   // Wheels. Each "W left right" (-100 to 100) keeps them turning for half a second at most,
   // here and again in the Arduino, so a dropped phone or a lost line stops the robot.
-  const TOP = 60, clamp = (v, m) => Math.max(-m, Math.min(m, Number.isFinite(v) ? v : 0))
+  // TURN is the most one wheel may differ from the middle, so it never spins fast.
+  const TOP = 60, TURN = 25, clamp = (v, m) => Math.max(-m, Math.min(m, Number.isFinite(v) ? v : 0))
   function wheels(left, right) {
     clearTimeout(halt)
     const ok = motion && roam
-    const l = ok ? Math.round(clamp(left, 1) * TOP) : 0, r = ok ? Math.round(clamp(right, 1) * TOP) : 0
+    const a = clamp(left, 1) * TOP, b = clamp(right, 1) * TOP, mid = (a + b) / 2, turn = clamp((a - b) / 2, TURN)
+    const l = ok ? Math.round(mid + turn) : 0, r = ok ? Math.round(mid - turn) : 0
     send(`W ${l} ${r}`)
     if (l || r) halt = setTimeout(() => send('W 0 0'), 500)
   }
@@ -98,6 +113,7 @@ export async function createBody({ path, speech, log, onTouch, onStatus, Serial,
     // Following needs a wrist tag reader, which calls seen() a few times a second. With none it stays off.
     canFollow: () => !!tag,
     following: () => following,
+    reason: () => reason,
     follow(on) {
       following = !!on && !!tag && motion && roam
       if (!following) stop()

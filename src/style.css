@@ -124,3 +124,5 @@ body[data-view] > #unsaved { position: fixed; top: calc(var(--t, 12px) + 64px); 
 #pad button:nth-child(4) { grid-area: 2 / 3 }
 #pad button:nth-child(5) { grid-area: 3 / 2 }
 #follow[aria-pressed="true"] { outline: 3px solid #3fb7a6 }
+#roam-stop { background: #fff3c4; color: #3a2a00; border-radius: 14px; padding: 8px 14px; margin: 0; font-weight: 600 }
+#roam-stop:empty { padding: 0 }

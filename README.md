@@ -16,7 +16,7 @@ A 3D space game for children, with a robot scientist friend called Nova who asks
 - **Build** on any planet with blocks, domes, rockets and telescopes.
 - **Grow Nova.** Nova notices what the child enjoys, picks missions to match, teaches facts and asks about them again days later.
 
-Nova lives on screen, on a phone, and in a robot body you can build.
+Nova lives on screen, on a phone, and in a small rolling robot body you can build together: a creature with a turning head, ears and a tail.
 
 ## Try it on a computer
 
@@ -32,7 +32,7 @@ Open the addresses it prints: the game on a tablet or computer, the companion on
 
 ## Put it in the robot
 
-See [docs/robot.md](docs/robot.md) for parts, wiring, the Raspberry Pi set-up and the Arduino sketch.
+See [docs/robot.md](docs/robot.md) for parts, wiring, the Raspberry Pi set-up, the Arduino sketch and the safety tests to do first. The body has not been built or tested yet.
 
 ## What is real and what is imagined
 
@@ -75,7 +75,7 @@ Opening the universe to other families needs accounts, moderation and legal work
 | `src/game` | The 3D game |
 | `src/companion` | The phone app |
 | `server` | Base station on the Raspberry Pi, and the link to the body |
-| `firmware` | Arduino sketch |
+| `firmware` | Arduino sketch: wheels, servos, eyes and the sensors that stop the robot |
 | `scripts/build-data.mjs` | Rebuilds the star map from the catalogs (`npm run data`) |
 
 `npm test` runs the tests. `npm run dev` with `npm start` gives live reload.

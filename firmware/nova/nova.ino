@@ -1,41 +1,79 @@
-// Nova's body: Arduino Nano + PCA9685 servo board + 16 NeoPixels + 2 TTP223 touch pads.
-// Wiring and the serial protocol are in docs/robot.md.
+// Nova's body: Arduino Nano + PCA9685 servo board + DRV8833 motor driver + 2 LED eyes,
+// 6 VL53L1X distance sensors (2 ahead, 4 looking down) and an MPU-6050 tilt sensor.
+// Wiring, pins and the serial protocol are in docs/robot.md.
 //
-// The servos hang off a PCA9685 because the NeoPixel library switches interrupts off
+// Everything that keeps Nova from falling or pushing is decided here, so it still works
+// if the Raspberry Pi hangs. A sensor that stops answering counts as danger.
+//
+// The servos hang off a PCA9685 because the LED library switches interrupts off
 // while it draws, which makes servos driven by the Arduino itself twitch.
 #include <Wire.h>
 #include <Adafruit_PWMServoDriver.h>
 #include <Adafruit_NeoPixel.h>
 #include <avr/wdt.h>
 
-const uint8_t PIN_LEDS = 6, PIN_SERVO_OFF = 7, PIN_TOUCH_HEAD = 2, PIN_TOUCH_TUMMY = 3;
-const uint8_t EYE_L = 0, EYE_R = 4, EYE_LEDS = 4, HEART = 8, HEART_LEDS = 8, LEDS = 16;
-// Wheels: a TB6612 or DRV8833 style driver. These pins are a first guess for the wheeled body: check docs/robot.md.
-const uint8_t PIN_L_PWM = 9, PIN_L_A = 4, PIN_L_B = 5, PIN_R_PWM = 10, PIN_R_A = 8, PIN_R_B = 11;
-const unsigned long WHEEL_MS = 500;        // each "W" turns the wheels for this long at most
-const uint8_t WHEEL_TOP = 150;             // of 255: a slow walk. Lower it if your robot is quicker
+const uint8_t PIN_LEDS = 6, PIN_SERVO_OFF = 7, LEDS = 2;
+const uint8_t PIN_WHEEL[4] = {9, 10, 3, 11}; // left IN1, IN2, right IN1, IN2: all PWM, and not on the clock's timer
+const uint8_t PIN_SENSE[2] = {A6, A7};     // left, right: motor current, as the voltage over 0.33 ohm at AISEN / BISEN
 const uint8_t BRIGHTNESS = 60;             // of 255: gentle on eyes, and keeps LED current low
 const unsigned long PERMIT_MS = 5000;      // each "E 1" allows movement for this long
 const unsigned long REST_MS = 20000;       // then the servos let go, so one held still by a hand cannot heat up for long
 
-enum { PAN, TILT, ARM_L, ARM_R, SERVOS };
-// Mechanical limits in degrees. Tighten these to suit your print before the first power-up.
-const uint8_t LOW_LIMIT[SERVOS] = {50, 70, 40, 40};
-const uint8_t HIGH_LIMIT[SERVOS] = {130, 110, 140, 140};
+// Wheels. Speeds are -100 to 100, as in "W left right".
+const unsigned long WHEEL_MS = 500;        // each "W" turns the wheels for this long at most
+const uint8_t WHEEL_LOW = 40;              // of 255: just too weak to turn a wheel, so small speeds are not lost
+const uint8_t WHEEL_TOP = 230;             // of 255: about 0.3 m/s with 1:100 motors and 50 mm wheels
+const uint8_t SPEED_UP = 3, SLOW_DOWN = 6; // most change per 20 ms tick, so it never jerks
+const int TURN_TOP = 60;                   // most difference between the wheels: about 100 degrees a second
+const int STUCK = 107;                     // about 0.35 A, in steps of 1.07 mV. Set it in the bench test
+const uint8_t STUCK_TICKS = 25;            // 0.5 s
+const unsigned long STALL_MS = 3000;       // both motors rest this long after one was stuck
+
+// Distances in millimetres.
+const uint16_t NEAR_MM = 250, SLOW_MM = 500, DROP_MM = 60; // DROP_MM: floor further away than this is an edge
+const int SLOW_TOP = 25;                   // most forward speed when something is closer than SLOW_MM
+const unsigned long FRESH_MS = 200;        // older readings are not trusted
+
+enum { PAN, TILT, EAR_R, EAR_L, TAIL, SERVOS }; // in the order of the servo board's channels
+// Mechanical limits in degrees: head 40, nod 10, ears 30, tail 35 each way. Check them before the first power-up.
+const uint8_t LOW_LIMIT[SERVOS] = {50, 80, 60, 60, 55};
+const uint8_t HIGH_LIMIT[SERVOS] = {130, 100, 120, 120, 125};
 const float MAX_STEP = 1.6;                // degrees per 20 ms tick (80 degrees/s), so nothing snaps
 
 enum Mood { HAPPY, CURIOUS, WOW, LOVE, THINK, SLEEPY, MOODS };
 const char *const NAMES[MOODS] = {"happy", "curious", "wow", "love", "think", "sleepy"};
 const uint8_t EYES[MOODS][3] = {{255, 170, 40}, {60, 200, 190}, {255, 230, 120}, {255, 70, 90}, {90, 140, 255}, {40, 25, 10}};
 
+// Why the wheels were stopped. When several are true, the later one is reported.
+enum Stop { NONE, NEAR, FAULT, STAIR, STALL, TILTED };
+const char *const STOPS[] = {"ok", "near", "fault", "stair", "stall", "tilt"};
+
+// The distance sensors all start at the same address, so they are switched on one by one and given their own.
+enum { AHEAD_L, AHEAD_R, FRONT_L, FRONT_R, BACK_L, BACK_R, RANGERS };
+const uint8_t PIN_WAKE[RANGERS] = {2, 4, 5, 8, 12, A0};
+const uint8_t RANGER = 0x29, RANGER_FIRST = 0x30, TILT_SENSOR = 0x68;
+// Start-up values for registers 0x2D to 0x87: the maker's defaults, as listed in Adafruit's
+// MIT-licensed VL53L1X driver, set here to short range (1.3 m) and 33 ms a reading.
+const uint8_t RANGER_SETUP[] PROGMEM = {
+  0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x02, 0x08, 0x00, 0x08, 0x10, 0x01, 0x01, 0x00, 0x00, 0x00,
+  0x00, 0xFF, 0x00, 0x0F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x0B, 0x00, 0x00, 0x02, 0x14, 0x21,
+  0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0xC8, 0x00, 0x00, 0x38, 0xFF, 0x01, 0x00, 0x08, 0x00,
+  0x00, 0x00, 0xD6, 0x07, 0x00, 0x6E, 0x05, 0x01, 0x68, 0x00, 0x80, 0x08, 0x38, 0x00, 0x00, 0x00,
+  0x00, 0x0F, 0x89, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x07, 0x05, 0x06, 0x06, 0x00,
+  0x00, 0x02, 0xC7, 0xFF, 0x9B, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00};
+
 Adafruit_PWMServoDriver servos(0x40);
 Adafruit_NeoPixel leds(LEDS, PIN_LEDS, NEO_GRB + NEO_KHZ800);
 
 Mood mood = HAPPY;
 bool enabled = false, speaking = false, relaxed = true;
-float now_deg[SERVOS] = {90, 90, 90, 90};
+float now_deg[SERVOS] = {90, 90, 90, 90, 90};
 unsigned long allowed = 0, tick = 0, stirred = 0, rolled = 0;
-int8_t want_l = 0, want_r = 0;
+int8_t want_l = 0, want_r = 0, now_l = 0, now_r = 0;
+uint16_t range[RANGERS];
+unsigned long heard[RANGERS], levelled = 0, stalled = 0;
+uint8_t drop[RANGERS], tipped = 0;
+bool stall = false, tilted = false;
 char line[24];
 uint8_t len = 0;
 bool overflow = false;
@@ -51,21 +89,172 @@ void drive(uint8_t i, float target) {
   servos.writeMicroseconds(i, 1000 + (int)(now_deg[i] * (1000.0 / 180.0)));
 }
 
-void wheel(uint8_t pwm, uint8_t a, uint8_t b, int8_t v) {
-  digitalWrite(a, v > 0);
-  digitalWrite(b, v < 0);
-  analogWrite(pwm, (uint16_t)abs(v) * WHEEL_TOP / 100);
+// --- Sensors ---
+
+bool put(uint8_t at, uint16_t reg, uint8_t v) {
+  Wire.beginTransmission(at);
+  Wire.write(reg >> 8); Wire.write(reg & 255); Wire.write(v);
+  return Wire.endTransmission() == 0;
 }
-void roll(unsigned long t) {
-  bool go = enabled && t - allowed < PERMIT_MS && t - rolled < WHEEL_MS;
-  wheel(PIN_L_PWM, PIN_L_A, PIN_L_B, go ? want_l : 0);
-  wheel(PIN_R_PWM, PIN_R_A, PIN_R_B, go ? want_r : 0);
+bool take(uint8_t at, uint8_t n, uint8_t *into) {
+  if (Wire.endTransmission() || Wire.requestFrom(at, n) != n) return false;
+  for (uint8_t i = 0; i < n; i++) into[i] = Wire.read();
+  return true;
+}
+bool get(uint8_t at, uint16_t reg, uint8_t n, uint8_t *into) {
+  Wire.beginTransmission(at);
+  Wire.write(reg >> 8); Wire.write(reg & 255);
+  return take(at, n, into);
+}
+
+void wakeRanger(uint8_t i) {
+  const uint8_t at = RANGER_FIRST + i;
+  pinMode(PIN_WAKE[i], INPUT);             // let go: the sensor's own board pulls it up
+  delay(5);
+  if (!put(RANGER, 0x0001, at)) return;    // not there: it never reads fresh, so the wheels stay off
+  for (uint8_t k = 0; k < sizeof RANGER_SETUP; k += 16) {
+    Wire.beginTransmission(at);
+    Wire.write(0); Wire.write(0x2D + k);
+    for (uint8_t b = k; b < k + 16 && b < sizeof RANGER_SETUP; b++) Wire.write(pgm_read_byte(&RANGER_SETUP[b]));
+    Wire.endTransmission();
+  }
+  // One throw-away reading, which the sensor uses to tune itself.
+  put(at, 0x87, 0x40);
+  uint8_t ready = 0;
+  for (uint8_t n = 0; n < 100 && !(ready & 1); n++) { delay(2); if (!get(at, 0x31, 1, &ready)) return; }
+  put(at, 0x86, 1); put(at, 0x87, 0);
+  put(at, 0x08, 0x09); put(at, 0x0B, 0);
+  put(at, 0x87, 0x40);
+}
+
+void look(unsigned long t) {
+  uint8_t b[15];
+  for (uint8_t i = 0; i < RANGERS; i++) {
+    const uint8_t at = RANGER_FIRST + i;
+    if (!get(at, 0x31, 1, b) || !(b[0] & 1) || !get(at, 0x89, 15, b)) continue;
+    put(at, 0x86, 1);
+    const uint8_t how = b[0] & 31;         // 9 is good, 8 is very close, 6 is unsure, the rest saw nothing
+    const bool down = i >= FRONT_L;
+    range[i] = how == 9 || how == 8 || (how == 6 && !down) ? (uint16_t)b[13] << 8 | b[14] : 9999;
+    heard[i] = t;
+    // One bad look is enough to stop. Five good ones in a row are needed to go on.
+    if (down) { if (range[i] > DROP_MM) drop[i] = 5; else if (drop[i]) drop[i]--; }
+  }
+  Wire.beginTransmission(TILT_SENSOR);
+  Wire.write(0x3B);
+  bool over = false;
+  if (take(TILT_SENSOR, 6, b)) {
+    const float x = (int16_t)(b[0] << 8 | b[1]), y = (int16_t)(b[2] << 8 | b[3]), z = (int16_t)(b[4] << 8 | b[5]);
+    over = z <= 0 || z * z < 0.82 * (x * x + y * y + z * z); // leaning about 25 degrees or more
+    levelled = t;
+  }
+  // No floor under any corner means it was picked up.
+  if (over || (drop[FRONT_L] && drop[FRONT_R] && drop[BACK_L] && drop[BACK_R])) tipped = min(tipped + 5, 25);
+  else if (tipped) tipped--;
+  if (tipped == 25) tilted = true;         // 0.1 s, so a bump does not count
+  if (!tipped) tilted = false;             // half a second back on the floor
+}
+
+bool blind(unsigned long t) {
+  for (uint8_t i = 0; i < RANGERS; i++) if (!heard[i] || t - heard[i] > FRESH_MS) return true;
+  return !levelled || t - levelled > FRESH_MS;
+}
+
+// --- Wheels ---
+
+// Slow decay: one input stays high and the other is pulsed. Both high is a brake.
+void wheel(uint8_t i, int v) {
+  const int duty = v ? WHEEL_LOW + (long)(WHEEL_TOP - WHEEL_LOW) * abs(v) / 100 : 0;
+  analogWrite(PIN_WHEEL[i * 2 + (v < 0)], 255);
+  analogWrite(PIN_WHEEL[i * 2 + (v >= 0)], 255 - duty);
+}
+
+// A stuck motor draws far more current. The current flows through the resistor only while the
+// pulse is on, so this takes the highest of many quick looks over one whole pulse (2 ms).
+void feelWheels(unsigned long t) {
+  static uint8_t stuck[2] = {0, 0};
+  int most[2] = {0, 0};
+  if (now_l || now_r) {
+    const unsigned long start = micros();
+    while (micros() - start < 2200) for (uint8_t i = 0; i < 2; i++) {
+      const int now = analogRead(PIN_SENSE[i]);
+      if (now > most[i]) most[i] = now;
+    }
+  }
+  for (uint8_t i = 0; i < 2; i++) {
+    stuck[i] = most[i] > STUCK ? stuck[i] + 1 : 0;
+    if (stuck[i] >= STUCK_TICKS) { stall = true; stalled = t; stuck[i] = 0; }
+  }
+  if (stall && t - stalled > STALL_MS) stall = false;
+}
+
+int8_t ease(int now, int want, bool hard) {
+  const bool same = now == 0 || (now > 0) == (want > 0);
+  if (same && abs(want) >= abs(now)) return now + constrain(want - now, -SPEED_UP, SPEED_UP);
+  const int least = same ? abs(want) : 0, size = hard ? least : max(least, abs(now) - SLOW_DOWN);
+  return now > 0 ? size : -size;
+}
+
+// Works out what the wheels may do, does it, and returns why they were held back.
+Stop roll(unsigned long t) {
+  const bool may = enabled && t - allowed < PERMIT_MS;
+  int l = 0, r = 0;
+  if (may && t - rolled < WHEEL_MS) { l = want_l; r = want_r; }
+  Stop why = NONE;
+
+  int mid = (l + r) / 2;
+  const int half = constrain((l - r) / 2, -TURN_TOP / 2, TURN_TOP / 2);
+  l = mid + half; r = mid - half;
+
+  // Something ahead: take the forward part away. Turning on the spot is still allowed.
+  const uint16_t ahead = min(range[AHEAD_L], range[AHEAD_R]);
+  const int top = ahead < NEAR_MM ? 0 : ahead < SLOW_MM ? SLOW_TOP : 100;
+  if (mid > top) { l -= mid - top; r -= mid - top; if (!top) why = NEAR; }
+  const int asked_l = l, asked_r = r;
+
+  const bool lost = blind(t);
+  if (lost) why = FAULT;
+
+  // An edge: no wheel may turn toward it, and the body may not swing that corner over it.
+  if (drop[FRONT_L] || drop[FRONT_R]) {
+    l = min(l, 0); r = min(r, 0); why = STAIR;
+    if ((drop[FRONT_L] && r > l) || (drop[FRONT_R] && l > r)) l = r = max(l, r);
+  }
+  if (drop[BACK_L] || drop[BACK_R]) {
+    l = max(l, 0); r = max(r, 0); why = STAIR;
+    if ((drop[BACK_L] && l > r) || (drop[BACK_R] && r > l)) l = r = min(l, r);
+  }
+
+  if (stall) why = STALL;
+  if (tilted) why = TILTED;
+  if (!may || lost || stall || tilted) l = r = 0;
+
+  const bool hard = !may || why == NEAR || l != asked_l || r != asked_r; // held back for safety: brake at once
+  now_l = ease(now_l, l, hard); now_r = ease(now_r, r, hard);
+  wheel(0, now_l); wheel(1, now_r);
+  return why;
+}
+
+// Tells the Pi why it stopped, again every 2 seconds in case a line is lost, and "ok" once it has been
+// fine for 2 seconds. After a stall only turning wheels count as fine.
+void report(Stop why) {
+  static Stop told = NONE, last = NONE;
+  static uint8_t same = 0, wait = 0;
+  if (why != last) { last = why; same = 0; wait = 0; }
+  if (why == NONE && (told == NONE || (told == STALL && !now_l && !now_r))) return;
+  if (same < 100) same++;
+  if (wait) wait--;
+  // A short wait, because a lifted robot sees an edge under one corner first.
+  if (wait || same < (why == NONE ? 100 : 10)) return;
+  told = why; wait = 100;
+  Serial.print(F("X ")); Serial.println(STOPS[why]);
 }
 
 void command(char *s) {
   if (s[0] == 'M' && s[1] == ' ') {
     for (uint8_t i = 0; i < MOODS; i++) if (!strcmp(s + 2, NAMES[i])) { mood = (Mood)i; stirred = millis(); }
   } else if (s[0] == 'S' && s[1] == ' ') { speaking = s[2] == '1'; stirred = millis(); }
+  // want_l and want_r are only wishes: roll() decides what the wheels really do.
   else if (s[0] == 'W' && s[1] == ' ') {
     char *end;
     long l = strtol(s + 2, &end, 10), r = strtol(end, NULL, 10);
@@ -91,55 +280,37 @@ void readSerial() {
   }
 }
 
-void readTouch(unsigned long t) {
-  static const uint8_t pins[2] = {PIN_TOUCH_HEAD, PIN_TOUCH_TUMMY};
-  static bool was[2] = {false, false};
-  static unsigned long last[2] = {0, 0};
-  for (uint8_t i = 0; i < 2; i++) {
-    bool is = digitalRead(pins[i]);
-    if (is && !was[i] && t - last[i] > 800) {
-      Serial.println(i ? F("T tummy") : F("T head"));
-      last[i] = t;
-      stirred = t;
-    }
-    was[i] = is;
-  }
-}
-
 void move(unsigned long t) {
   if (!enabled || t - allowed > PERMIT_MS || t - stirred > REST_MS) {
     if (!relaxed) relax();
     return;
   }
   if (relaxed) { digitalWrite(PIN_SERVO_OFF, LOW); relaxed = false; }
-  float s = t / 1000.0, pan = 90, tilt = 90, arms = 0;
+  // Ears: more is up and forward. Tail: side to side.
+  float s = t / 1000.0, pan = 90, tilt = 90, ear_l = 0, ear_r = 0, tail = 90;
   switch (mood) {
-    case HAPPY:   pan += 10 * sin(s * 0.8); arms = 12 * sin(s * 1.5); break;
-    case CURIOUS: pan += 25 * sin(s * 0.6); tilt += 8; break;
-    case WOW:     tilt += 14; arms = 40 + 8 * sin(s * 5); break;
-    case LOVE:    pan += 14 * sin(s * 2); arms = 22 + 8 * sin(s * 2); break;
-    case THINK:   pan += 20; tilt += 10 + 3 * sin(s); break;
-    case SLEEPY:  tilt -= 18 - 3 * sin(s * 0.7); arms = -20; break;
+    case HAPPY:   pan += 10 * sin(s * 0.8); ear_l = ear_r = 8 * sin(s * 1.5); tail += 18 * sin(s * 2.5); break;
+    case CURIOUS: pan += 25 * sin(s * 0.6); tilt += 8; ear_l = ear_r = 20; tail += 10; break;
+    case WOW:     tilt += 10; ear_l = ear_r = 28; tail += 15 * sin(s * 4); break;
+    case LOVE:    pan += 14 * sin(s * 2); ear_l = ear_r = 10 + 6 * sin(s * 2); tail += 28 * sin(s * 2.8); break;
+    case THINK:   pan += 20; tilt += 6 + 3 * sin(s); ear_l = 20; ear_r = -5; tail += 8 * sin(s); break;
+    case SLEEPY:  tilt -= 8 - 2 * sin(s * 0.7); ear_l = ear_r = -28; break;
     default: break;
   }
-  if (speaking) tilt += 4 * sin(s * 9);
+  if (speaking) tilt += 3 * sin(s * 9);
   drive(PAN, pan);
   drive(TILT, tilt);
-  drive(ARM_L, 90 + arms);
-  drive(ARM_R, 90 - arms);                 // mirrored
+  drive(EAR_R, 90 + ear_r);
+  drive(EAR_L, 90 - ear_l);                // mirrored
+  drive(TAIL, tail);
 }
 
 void light(unsigned long t) {
   const uint8_t *c = EYES[mood];
-  bool blink = mood != SLEEPY && t % 4300 < 140;
-  for (uint8_t i = 0; i < EYE_LEDS; i++) {
-    uint32_t eye = blink ? 0 : leds.Color(c[0], c[1], c[2]);
-    leds.setPixelColor(EYE_L + i, eye);
-    leds.setPixelColor(EYE_R + i, eye);
-  }
-  // The heart breathes slowly, and quickens a little while Nova talks. Never strobes.
-  float beat = 0.55 + 0.45 * sin(t / 1000.0 * (speaking ? 6 : 2));
-  for (uint8_t i = 0; i < HEART_LEDS; i++) leds.setPixelColor(HEART + i, leds.Color(255 * beat, 70 * beat, 40 * beat));
+  const bool blink = mood != SLEEPY && t % 4300 < 140;
+  // The eyes glow softly up and down while Nova talks. Never strobes.
+  const float glow = blink ? 0 : speaking ? 0.8 + 0.2 * sin(t / 1000.0 * 6) : 1;
+  leds.fill(leds.Color(c[0] * glow, c[1] * glow, c[2] * glow));
   leds.show();
 }
 
@@ -147,15 +318,21 @@ void setup() {
   wdt_disable();
   pinMode(PIN_SERVO_OFF, OUTPUT);
   relax();                                 // servos stay limp until the Pi says otherwise
-  for (uint8_t p : {PIN_L_PWM, PIN_L_A, PIN_L_B, PIN_R_PWM, PIN_R_A, PIN_R_B}) { pinMode(p, OUTPUT); digitalWrite(p, LOW); }
-  pinMode(PIN_TOUCH_HEAD, INPUT);
-  pinMode(PIN_TOUCH_TUMMY, INPUT);
+  for (uint8_t i = 0; i < 4; i++) pinMode(PIN_WHEEL[i], OUTPUT);
+  wheel(0, 0); wheel(1, 0);
+  analogReference(INTERNAL);               // 1.1 V, because the current readings are small
+  for (uint8_t i = 0; i < RANGERS; i++) { pinMode(PIN_WAKE[i], OUTPUT); digitalWrite(PIN_WAKE[i], LOW); }
   Serial.begin(9600);
   Wire.begin();
+  Wire.setClock(400000);
   Wire.setWireTimeout(3000, true);         // a loose wire must not freeze the sketch
   servos.begin();
   servos.setOscillatorFrequency(25000000);
   servos.setPWMFreq(50);
+  for (uint8_t i = 0; i < RANGERS; i++) wakeRanger(i);
+  Wire.beginTransmission(TILT_SENSOR);     // it starts asleep
+  Wire.write(0x6B); Wire.write(0);
+  Wire.endTransmission();
   leds.begin();
   leds.setBrightness(BRIGHTNESS);
   wdt_enable(WDTO_1S);
@@ -168,8 +345,9 @@ void loop() {
   unsigned long t = millis();
   if (t - tick < 20) return;
   tick = t;
-  readTouch(t);
-  roll(t);
+  look(t);
+  feelWheels(t);
+  report(roll(t));
   move(t);
   static uint8_t frame = 0;
   if (++frame % 3 == 0) light(t);          // about 17 frames a second

@@ -11,6 +11,7 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { Universe } from '../src/shared/universe.js'
+import { STOPS } from '../src/shared/stops.js'
 import { createBody } from './body.mjs'
 
 const squash = promisify(gzip)
@@ -25,7 +26,7 @@ const own = os.hostname().toLowerCase().split('.')[0]
 const NAMES = new Set(['localhost', os.hostname().toLowerCase(), ...['', '.local', '.lan', '.home', '.home.arpa', '.internal'].map((s) => own + s), process.env.MYVERSE_HOST?.toLowerCase()])
 const isOurs = (name) => net.isIP(name.replace(/^\[|\]$/g, '')) > 0 || NAMES.has(name)
 
-export async function startServer({ port = 8080, dist = path.join(root, 'dist'), file = path.join(root, 'data', 'universe.json'), serial, speech = false, log = console.log } = {}) {
+export async function startServer({ port = 8080, dist = path.join(root, 'dist'), file = path.join(root, 'data', 'universe.json'), serial, Serial, speech = false, log = console.log } = {}) {
   await mkdir(path.dirname(file), { recursive: true })
   let saved = null
   if (existsSync(file)) {
@@ -109,9 +110,10 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   })
 
   const body = await createBody({
-    path: serial, speech, log,
+    path: serial, Serial, speech, log,
     onTouch: () => apply({ t: 'touch' }),
     onStatus: (connected) => broadcast({ t: 'body', connected }),
+    onEvent: stopNews,
   })
   function broadcast(msg) {
     const text = JSON.stringify(msg)
@@ -119,7 +121,18 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   }
   // Sound is told at once, so late news of an older save must not switch it back.
   const latestSound = (m) => { m.settings.sound = universe.state.settings.sound; return m }
-  const roamNews = () => ({ t: 'roam', following: body.following(), canFollow: body.canFollow() })
+  const roamNews = () => ({ t: 'roam', following: body.following(), canFollow: body.canFollow(), stop: body.reason() })
+  // Nova says why it stopped, but not over and over when the same thing keeps happening.
+  let told = null, toldAt = 0
+  function stopNews(why) {
+    broadcast(roamNews())
+    const { settings } = universe.state
+    if (!why || !settings.roam || !settings.motion || (why === told && Date.now() - toldAt < 15000)) return
+    told = why; toldAt = Date.now()
+    const m = universe.nova({ say: STOPS[why], mood: universe.state.brain.mood })
+    broadcast(m)
+    body.react(m, settings)
+  }
   function apply(msg) {
     // Driving is not part of the adventure, so it is never stored: after a restart the robot stands still.
     if (msg?.t === 'drive') return body.drive(Number(msg.x), Number(msg.y))
@@ -161,6 +174,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     })
     ws.send(JSON.stringify(universe.snapshot()))
     ws.send(JSON.stringify({ t: 'body', connected: body.connected() }))
+    ws.send(JSON.stringify(roamNews()))
     ws.send(JSON.stringify({ t: 'saved', ok: healthy }))
   })
   const heartbeat = setInterval(() => {

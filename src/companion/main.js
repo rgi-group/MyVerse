@@ -1,9 +1,10 @@
 import { connect } from '../shared/link.js'
 import { drawFace, speak } from '../shared/face.js'
+import { STOPS } from '../shared/stops.js'
 
 const $ = (id) => document.getElementById(id)
 const LIKES = { stars: 'Stars', planets: 'Planets', life: 'Life', build: 'Building' }
-let settings = null, tapped = false, body = false, lost = false, quiz = null, roam = { following: false, canFollow: false }, held = null
+let settings = null, tapped = false, body = false, lost = false, quiz = null, roam = { following: false, canFollow: false, stop: null }, held = null
 
 drawFace($('face'))
 const link = connect((m) => {
@@ -100,6 +101,8 @@ function showRoam() {
   $('follow').textContent = roam.following ? 'Stop following' : 'Follow me'
   $('roam-note').textContent = roam.following ? 'Nova is following the wrist tag.'
     : roam.canFollow ? 'Hold an arrow to drive. Let go to stop.' : 'Hold an arrow to drive. Let go to stop. Following needs the wrist tag, which is not set up yet.'
+  const why = STOPS[roam.stop] ?? ''
+  if ($('roam-stop').textContent !== why) $('roam-stop').textContent = why // unchanged words are not read out again
 }
 function letGo() {
   if (held === null) return

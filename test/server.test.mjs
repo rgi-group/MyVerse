@@ -9,13 +9,13 @@ import { WebSocket } from 'ws'
 import { startServer } from '../server/index.mjs'
 import { createBody } from '../server/body.mjs'
 
-async function boot(saved) {
+async function boot(saved, options) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'myverse-'))
   await mkdir(path.join(dir, 'dist'))
   await writeFile(path.join(dir, 'dist', 'index.html'), 'hello')
   const file = path.join(dir, 'universe.json')
   if (saved) await writeFile(file, saved)
-  return { dir, file, app: await startServer({ port: 0, dist: path.join(dir, 'dist'), file, log() {} }) }
+  return { dir, file, app: await startServer({ port: 0, dist: path.join(dir, 'dist'), file, log() {}, ...options }) }
 }
 function connect(port, origin = `http://localhost:${port}`, host = `localhost:${port}`) {
   const ws = new WebSocket(`ws://localhost:${port}/ws`, { headers: { origin, host } })
@@ -184,6 +184,10 @@ test('the wheels turn only when allowed, stop by themselves, and follow only a w
   assert.deepEqual(sent, ['W 60 60'])
   t.mock.timers.tick(600)
   assert.deepEqual(sent, ['W 60 60', 'W 0 0']) // nobody holding the button
+  body.drive(1, 0)
+  assert.equal(sent.at(-1), 'W 25 -25') // turning on the spot is gentler than driving
+  body.drive(-1, 0)
+  assert.equal(sent.at(-1), 'W -25 25')
   body.drive(1, 5)
   assert.equal(sent.at(-1), 'W 60 24') // never faster than the top speed
   assert.equal(body.follow(true), false) // no tag reader, so no following
@@ -198,6 +202,8 @@ test('the wheels turn only when allowed, stop by themselves, and follow only a w
   sent.length = 0
   body.seen(0, 3)
   assert.deepEqual(sent, ['W 48 48'])
+  body.seen(-170, 0.5)
+  assert.equal(sent.at(-1), 'W -25 25') // a sharp turn is held to the same limit
   body.seen(30, 0.5)
   assert.equal(sent.at(-1), 'W 15 -15') // close enough: turn to face, do not come nearer
   t.mock.timers.tick(1100)
@@ -205,4 +211,72 @@ test('the wheels turn only when allowed, stop by themselves, and follow only a w
   body.drive(0, -1)
   assert.equal(body.following(), false)
   body.close()
+})
+
+test('the body passes on why it stopped, and following ends at an edge, a tilt, a stuck wheel or a fault', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const sent = [], events = []
+  let port
+  class Serial extends EventEmitter {
+    constructor() { super(); port = this }
+    open(cb) { this.isOpen = true; cb(null) }
+    write(s) { if (s.startsWith('W')) sent.push(s.trim()) }
+    close() { this.isOpen = false }
+  }
+  const hear = (s) => port.emit('data', Buffer.from(s))
+  const body = await createBody({ path: 'x', Serial, tag: true, log() {}, onTouch() {}, onStatus() {}, onEvent: (w) => events.push(w) })
+  hear('R\n')
+  body.settings({ voice: true, motion: true, roam: true })
+  for (const why of ['stair', 'tilt', 'stall', 'fault']) {
+    assert.equal(body.follow(true), true)
+    body.seen(0, 3)
+    hear(`X ${why}\r\n`)
+    assert.equal(sent.at(-1), 'W 0 0', why)
+    assert.equal(body.following(), false, why)
+    body.seen(0, 3)
+    assert.equal(sent.at(-1), 'W 0 0', why) // the tag cannot start it again by itself
+  }
+  assert.deepEqual(events, ['stair', 'tilt', 'stall', 'fault'])
+  events.length = 0
+  hear('X fault\nX nonsense\nX toString\nX\n') // a repeat and noise are not news
+  assert.deepEqual(events, [])
+  body.follow(true)
+  hear('X fault\n') // but a repeat still ends following that was started since
+  assert.equal(body.following(), false)
+  assert.deepEqual(events, ['fault'])
+  hear('X ok\n')
+  assert.equal(body.reason(), null)
+  body.follow(true)
+  hear('X near\n')
+  assert.equal(body.following(), true) // it only waits for the way to clear
+  assert.equal(body.reason(), 'near')
+  hear('R\n') // switched off and on
+  assert.equal(body.reason(), null)
+  assert.deepEqual(events, ['fault', null, 'near', null])
+  body.close()
+})
+
+test('the companion is told why the robot stopped, and Nova says so once', async () => {
+  let port
+  class Serial extends EventEmitter {
+    constructor() { super(); port = this }
+    open(cb) { this.isOpen = true; cb(null) }
+    write() {}
+    close() { this.isOpen = false }
+  }
+  const { app } = await boot(null, { serial: 'x', Serial })
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'roam' && m.stop === null)
+  port.emit('data', Buffer.from('R\nX tilt\nX ok\n')) // carried about with driving switched off: nothing to say
+  await phone.until((m) => m.t === 'roam' && m.stop === 'tilt')
+  phone.send(JSON.stringify({ t: 'settings', roam: true }))
+  await phone.until((m) => m.t === 'settings')
+  assert.ok(!phone.seen.some((m) => m.t === 'nova'))
+  port.emit('data', Buffer.from('X stair\nX ok\nX stair\n'))
+  await phone.until((m) => m.t === 'nova')
+  const late = connect(app.port)
+  await late.until((m) => m.t === 'roam' && m.stop === 'stair') // a phone opened afterwards sees it too
+  assert.deepEqual(phone.seen.filter((m) => m.t === 'nova').map((m) => m.say), ['I stopped at an edge.'])
+  assert.equal(phone.seen.filter((m) => m.t === 'roam').at(-1).stop, 'stair')
+  await app.close()
 })
