@@ -104,18 +104,21 @@ function showRoam() {
   const why = STOPS[roam.stop] ?? ''
   if ($('roam-stop').textContent !== why) $('roam-stop').textContent = why // unchanged words are not read out again
 }
+let stepping = false // a keyboard step owns the drive, so a pointer leaving a button must not end it
 function letGo() {
   if (held === null) return
   clearInterval(held)
   held = null
+  stepping = false
   link.send({ t: 'stop' })
 }
 for (const b of $('pad').querySelectorAll('[data-x]')) {
   const go = () => link.send({ t: 'drive', x: Number(b.dataset.x), y: Number(b.dataset.y) })
   b.onpointerdown = (e) => { e.preventDefault(); letGo(); go(); held = setInterval(go, 200) }
-  for (const end of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(end, letGo)
+  const lift = () => { if (!stepping) letGo() }
+  for (const end of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(end, lift)
   // For keyboards and switches: one press is one short step. It counts as held until the step is over, so leaving the page stops it too.
-  b.onclick = (e) => { if (e.detail === 0) { clearInterval(held); go(); held = setTimeout(() => { held = null }, 600) } }
+  b.onclick = (e) => { if (e.detail === 0) { clearInterval(held); go(); stepping = true; held = setTimeout(() => { held = null; stepping = false }, 600) } }
 }
 $('halt').onclick = () => { letGo(); link.send({ t: 'stop' }) }
 $('follow').onclick = () => link.send({ t: 'follow', on: !roam.following })

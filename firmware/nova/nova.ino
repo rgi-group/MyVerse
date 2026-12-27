@@ -253,6 +253,7 @@ Stop roll(unsigned long t) {
 
   // The speeds the wheels have now go through the same guard, so whatever still carries
   // Nova toward a danger is braked at once, even if the wish is to stop or go the other way.
+  const bool was_fwd = now_l > 0 || now_r > 0, was_back = now_l < 0 || now_r < 0;
   int a = ease(now_l, l), b = ease(now_r, r);
   guard(a, b, off, close, behind);
   now_l = a; now_r = b;
@@ -262,7 +263,8 @@ Stop roll(unsigned long t) {
   if (stall) return STALL;
   if (drop[FRONT_L] || drop[FRONT_R] || drop[BACK_L] || drop[BACK_R]) return STAIR;
   if (lost) return FAULT;
-  return (close && mid > 0) || (behind && mid < 0) ? NEAR : NONE;
+  // Something in the way counts whether it blocks the wish or brakes wheels that were still turning.
+  return (close && (mid > 0 || was_fwd)) || (behind && (mid < 0 || was_back)) ? NEAR : NONE;
 }
 
 void tell(Stop why) { Serial.print(F("X ")); Serial.println(STOPS[why]); }
