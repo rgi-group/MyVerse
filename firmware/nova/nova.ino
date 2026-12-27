@@ -1,5 +1,5 @@
 // Nova's body: Arduino Nano + PCA9685 servo board + DRV8833 motor driver + 2 LED eyes,
-// 6 VL53L1X distance sensors (2 ahead, 4 looking down) and an MPU-6050 tilt sensor.
+// 3 VL53L1X distance sensors (2 ahead, 1 behind), 4 VL6180X looking down and an MPU-6050 tilt sensor.
 // Wiring, pins and the serial protocol are in docs/robot.md.
 //
 // Everything that keeps Nova from falling or pushing is decided here, so it still works
@@ -10,6 +10,7 @@
 #include <Wire.h>
 #include <Adafruit_PWMServoDriver.h>
 #include <Adafruit_NeoPixel.h>
+#include <VL6180X.h>
 #include <avr/wdt.h>
 
 const uint8_t PIN_LEDS = 6, PIN_SERVO_OFF = 7, LEDS = 2;
@@ -30,8 +31,11 @@ const uint8_t STUCK_TICKS = 25;            // 0.5 s
 const unsigned long STALL_MS = 3000;       // both motors rest this long after one was stuck
 
 // Distances in millimetres.
-const uint16_t NEAR_MM = 250, SLOW_MM = 500, DROP_MM = 60; // DROP_MM: floor further away than this is an edge
-const int SLOW_TOP = 25;                   // most forward speed when something is closer than SLOW_MM
+const uint16_t NEAR_MM = 250, SLOW_MM = 500;
+// Floor further away than this is an edge. The stair sensors sit about 14 mm up. Set it in the bench test:
+// well above the highest reading on a flat floor, and never above 60.
+const uint16_t DROP_MM = 35;
+const int SLOW_TOP = 25;                   // most speed toward something closer than SLOW_MM
 const unsigned long FRESH_MS = 200;        // older readings are not trusted
 
 enum { PAN, TILT, EAR_R, EAR_L, TAIL, SERVOS }; // in the order of the servo board's channels
@@ -49,10 +53,10 @@ enum Stop { NONE, NEAR, FAULT, STAIR, STALL, TILTED };
 const char *const STOPS[] = {"ok", "near", "fault", "stair", "stall", "tilt"};
 
 // The distance sensors all start at the same address, so they are switched on one by one and given their own.
-enum { AHEAD_L, AHEAD_R, FRONT_L, FRONT_R, BACK_L, BACK_R, RANGERS };
-const uint8_t PIN_WAKE[RANGERS] = {2, 4, 5, 8, 12, A0};
+enum { AHEAD_L, AHEAD_R, BEHIND, FRONT_L, FRONT_R, BACK_L, BACK_R, RANGERS };
+const uint8_t PIN_WAKE[RANGERS] = {2, 4, A1, 5, 8, 12, A0}; // from FRONT_L on they look down
 const uint8_t RANGER = 0x29, RANGER_FIRST = 0x30, TILT_SENSOR = 0x68;
-// Start-up values for registers 0x2D to 0x87: the maker's defaults, as listed in Adafruit's
+// Start-up values for the VL53L1X, registers 0x2D to 0x87: the maker's defaults, as listed in Adafruit's
 // MIT-licensed VL53L1X driver, set here to short range (1.3 m) and 33 ms a reading.
 const uint8_t RANGER_SETUP[] PROGMEM = {
   0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x02, 0x08, 0x00, 0x08, 0x10, 0x01, 0x01, 0x00, 0x00, 0x00,
@@ -107,10 +111,21 @@ bool get(uint8_t at, uint16_t reg, uint8_t n, uint8_t *into) {
   return take(at, n, into);
 }
 
+void wakeStair(uint8_t at) {
+  VL6180X s;                               // only needed to set it up: look() reads without waiting
+  s.setAddress(at);
+  if (s.last_status) return;               // not there: it never reads fresh, so the wheels stay off
+  s.init();
+  s.configureDefault();
+  s.writeReg(VL6180X::SYSRANGE__MAX_CONVERGENCE_TIME, 15); // ms: plenty for a floor this close, and fits the 30 below
+  s.startRangeContinuous(30);
+}
+
 void wakeRanger(uint8_t i) {
   const uint8_t at = RANGER_FIRST + i;
   pinMode(PIN_WAKE[i], INPUT);             // let go: the sensor's own board pulls it up
   delay(5);
+  if (i >= FRONT_L) { wakeStair(at); return; }
   if (!put(RANGER, 0x0001, at)) return;    // not there: it never reads fresh, so the wheels stay off
   for (uint8_t k = 0; k < sizeof RANGER_SETUP; k += 16) {
     Wire.beginTransmission(at);
@@ -131,14 +146,21 @@ void look(unsigned long t) {
   uint8_t b[15];
   for (uint8_t i = 0; i < RANGERS; i++) {
     const uint8_t at = RANGER_FIRST + i;
+    if (i >= FRONT_L) {
+      if (!get(at, VL6180X::RESULT__INTERRUPT_STATUS_GPIO, 1, b) || (b[0] & 7) != 4) continue;
+      if (!get(at, VL6180X::RESULT__RANGE_STATUS, 1, b) || !get(at, VL6180X::RESULT__RANGE_VAL, 1, b + 1)) continue;
+      put(at, VL6180X::SYSTEM__INTERRUPT_CLEAR, 1);
+      range[i] = b[0] >> 4 == VL6180X_ERROR_NONE ? b[1] : 9999; // any doubt counts as no floor
+      heard[i] = t;
+      // One bad look is enough to stop. Five good ones in a row are needed to go on.
+      if (range[i] > DROP_MM) drop[i] = 5; else if (drop[i]) drop[i]--;
+      continue;
+    }
     if (!get(at, 0x31, 1, b) || !(b[0] & 1) || !get(at, 0x89, 15, b)) continue;
     put(at, 0x86, 1);
     const uint8_t how = b[0] & 31;         // 9 is good, 8 is very close, 6 is unsure, the rest saw nothing
-    const bool down = i >= FRONT_L;
-    range[i] = how == 9 || how == 8 || (how == 6 && !down) ? (uint16_t)b[13] << 8 | b[14] : 9999;
+    range[i] = how == 9 || how == 8 || how == 6 ? (uint16_t)b[13] << 8 | b[14] : 9999;
     heard[i] = t;
-    // One bad look is enough to stop. Five good ones in a row are needed to go on.
-    if (down) { if (range[i] > DROP_MM) drop[i] = 5; else if (drop[i]) drop[i]--; }
   }
   Wire.beginTransmission(TILT_SENSOR);
   Wire.write(0x3B);
@@ -196,10 +218,10 @@ int8_t ease(int now, int want) {
 }
 
 // Takes away every part of a movement that is not safe. Moving away from the danger is left alone.
-void guard(int &l, int &r, bool off, bool close) {
+void guard(int &l, int &r, bool off, bool close, bool behind) {
   if (off) { l = r = 0; return; }
   const int mid = (l + r) / 2;
-  if (close && mid > 0) { l -= mid; r -= mid; } // turning on the spot is still allowed
+  if ((close && mid > 0) || (behind && mid < 0)) { l -= mid; r -= mid; } // turning on the spot is still allowed
   // An edge: no wheel may turn toward it, and the body may not swing that corner over it.
   if (drop[FRONT_L] || drop[FRONT_R]) {
     l = min(l, 0); r = min(r, 0);
@@ -209,7 +231,8 @@ void guard(int &l, int &r, bool off, bool close) {
     l = max(l, 0); r = max(r, 0);
     if ((drop[BACK_L] && l > r) || (drop[BACK_R] && r > l)) l = r = min(l, r);
   }
-  if (close && l + r > 1) l = r = 0;       // an edge behind and something ahead: stay put
+  // An edge on one side and something in the way on the other: stay put.
+  if ((close && l + r > 1) || (behind && l + r < -1)) l = r = 0;
 }
 
 // Works out what the wheels may do, does it, and returns why they were held back.
@@ -220,15 +243,18 @@ Stop roll(unsigned long t) {
 
   const int mid = (l + r) / 2, half = constrain((l - r) / 2, -TURN_TOP / 2, TURN_TOP / 2);
   const uint16_t ahead = min(range[AHEAD_L], range[AHEAD_R]);
-  const bool close = ahead < NEAR_MM, lost = blind(t), off = !may || lost || stall || tilted;
-  const int go = ahead < SLOW_MM ? min(mid, SLOW_TOP) : mid;
+  const bool close = ahead < NEAR_MM, behind = range[BEHIND] < NEAR_MM;
+  const bool lost = blind(t), off = !may || lost || stall || tilted;
+  int go = mid;
+  if (ahead < SLOW_MM) go = min(go, SLOW_TOP);
+  if (range[BEHIND] < SLOW_MM) go = max(go, -SLOW_TOP);
   l = go + half; r = go - half;
-  guard(l, r, off, close);
+  guard(l, r, off, close, behind);
 
   // The speeds the wheels have now go through the same guard, so whatever still carries
   // Nova toward a danger is braked at once, even if the wish is to stop or go the other way.
   int a = ease(now_l, l), b = ease(now_r, r);
-  guard(a, b, off, close);
+  guard(a, b, off, close, behind);
   now_l = a; now_r = b;
   wheel(0, now_l); wheel(1, now_r);
 
@@ -236,7 +262,7 @@ Stop roll(unsigned long t) {
   if (stall) return STALL;
   if (drop[FRONT_L] || drop[FRONT_R] || drop[BACK_L] || drop[BACK_R]) return STAIR;
   if (lost) return FAULT;
-  return close && mid > 0 ? NEAR : NONE;
+  return (close && mid > 0) || (behind && mid < 0) ? NEAR : NONE;
 }
 
 void tell(Stop why) { Serial.print(F("X ")); Serial.println(STOPS[why]); }

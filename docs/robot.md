@@ -1,6 +1,6 @@
 # Building Nova's body
 
-**Status:** the sketch compiles for an Arduino Nano (about half its memory), its stop rules were run on a computer against pretend sensors, and the Pi's side of the serial link is tested against a simulated port. **None of it has run on real hardware.** Do the bench test below before closing the body, and before a child plays with it.
+**Status:** the sketch compiles for an Arduino Nano (a little over half its program memory), its stop rules were run on a computer against pretend sensors, and the Pi's side of the serial link is tested against a simulated port. **None of it has run on real hardware.** Do the bench test below before closing the body, and before a child plays with it.
 
 Nova is a small rolling creature: two hidden wheels, a head that turns and nods, two ears and a tail. It has no camera and no microphone.
 
@@ -21,7 +21,8 @@ The printable body's own list has the screws, filament and printed parts. These 
 | DRV8833 motor driver board **with AISEN and BISEN brought out** | Many small boards join these to ground inside. Then the stuck-wheel stop cannot work |
 | 2 × 0.33 Ω, 0.5 W resistors and 2 × 1 kΩ resistors | They measure motor current. They also make the driver hold each motor under about 0.6 A |
 | 2 × N20 gear motors, 6 V, 1:100, with 50 mm wheels | |
-| 6 × VL53L1X distance sensor boards that accept 5 V, with an XSHUT pin | Two look ahead. Four look down: one at each front corner and one behind each wheel |
+| 3 × VL53L1X distance sensor boards that accept 5 V, with an XSHUT pin | Two look ahead. One in the back panel looks behind |
+| 4 × VL6180X distance sensor boards that accept 5 V, with an XSHUT pin (often marked SHDN, CE or GPIO0) | The stair sensors, for 5 to 100 mm. They look down from about 14 mm above the floor: one at each front corner, and one behind each wheel and further out to the side |
 | MPU-6050 tilt sensor board that accepts 5 V | Flat on the tray, chip side up |
 | 2 × single WS2812B LED boards | The eyes |
 | 28 mm speaker and MAX98357 amplifier board | |
@@ -41,8 +42,8 @@ The printable body's own list has the screws, filament and printed parts. These 
 | **1 A fuse** | Raspberry Pi 5 V, eye LEDs, amplifier |
 | **All grounds** | **Joined together** |
 | Nano USB | Pi USB data port, through the OTG adapter (power and data) |
-| Nano 5V | PCA9685 VCC, the six distance sensors, the tilt sensor, DRV8833 nSLEEP (often marked EEP or SLP) |
-| Nano A4 / A5 | SDA / SCL of the PCA9685, the six distance sensors and the tilt sensor |
+| Nano 5V | PCA9685 VCC, the seven distance sensors, the tilt sensor, DRV8833 nSLEEP (often marked EEP or SLP) |
+| Nano A4 / A5 | SDA / SCL of the PCA9685, the seven distance sensors and the tilt sensor |
 
 The two fuses add up to 3 A, which is why the power bank's port must be rated for 3 A or more. The fuses protect the wires of their own branch. They do not protect the power bank: a fuse can carry more than its rating for a while before it blows. If too much is drawn in total, the bank's own cut-out switches everything off. The wheels then lose power, and the Pi stops without shutting down. If that happens in normal play, find out why; do not just switch it on again.
 
@@ -57,11 +58,12 @@ Do not join the Pi's own SDA and SCL pins to these. This bus runs at 5 V and wou
 | A6 / A7 | AISEN / BISEN, each through 1 kΩ. Each of AISEN and BISEN also goes to ground through its 0.33 Ω resistor |
 | D2 / D4 | XSHUT of the front distance sensors, left / right |
 | D5 / D8 | XSHUT of the front stair sensors, left / right |
-| D12 / A0 | XSHUT of the stair sensors behind the wheels, left / right |
+| D12 / A0 | XSHUT of the rear stair sensors, behind and outside the wheels, left / right |
+| A1 | XSHUT of the rear distance sensor |
 | D6 | 470 Ω, then the first eye LED's data in, then on to the second eye |
 | D7 | PCA9685 OE, with 1 kΩ from OE to 5 V so servos stay limp during start-up |
 | D0 / D1 | Leave free: they are the USB serial link |
-| D13, A1, A2, A3 | Free |
+| D13, A2, A3 | Free |
 
 Left and right are Nova's own.
 
@@ -83,12 +85,11 @@ All of this happens in the Arduino, with no help from the Pi. If any sensor stop
 
 | Sensor | What Nova does |
 |---|---|
-| Four stair sensors | Floor more than 60 mm away under any one is an edge. The wheels brake at once and will not turn toward that side. Rolling away from it still works |
+| Four stair sensors | Floor more than 35 mm away under any one, or no clear reading, is an edge. The wheels brake at once and will not turn toward that side. Rolling away from it still works |
 | Two front distance sensors | Slows down under 50 cm. No forward motion under 25 cm; it can still turn or back away. They can miss glass, thin chair legs and things below them |
+| Rear distance sensor | The same for rolling backwards: slows down under 50 cm, stops under 25 cm. It can still turn or go forward. There is only one, so it can miss things near the back corners |
 | Tilt sensor | Leaning about 25° or more for a tenth of a second stops the wheels. So does no floor under all four corners, which means it was picked up |
 | Motor current | A motor drawing more than about 0.35 A for half a second is stuck. Both motors rest for 3 seconds. A weakly driven wheel can be stuck without being noticed, but then it barely pushes |
-
-There is nothing looking behind for obstacles, only for edges.
 
 ## The printed body
 
@@ -146,15 +147,15 @@ WantedBy=multi-user.target
 Keep the wheels off the table, on a block, until step 10.
 
 1. Nano only, on a computer's USB, power bank off. Open a serial monitor at 9600 baud. It prints `R`, then `X fault`, because no sensor is connected.
-2. Connect the six distance sensors and the tilt sensor. Hold the tray level, 15 mm above a table that all four stair sensors can see. Restart the Nano: `X fault` should not come back. If it does, one sensor is not answering.
+2. Connect the seven distance sensors and the tilt sensor. Hold the tray level, with all four stair sensors 14 mm above a table they can see. Restart the Nano: `X fault` should not come back. If it does, one sensor is not answering.
 3. Turn the tray over for a second: `X tilt`, then `X ok` about 2 seconds after you put it back. If it says `X tilt` when level, the tilt sensor is upside down.
-4. **Stair sensors, one at a time.** Slide each corner past the table's edge: `X stair` each time. Try the darkest and the shiniest floor you have: a floor it cannot see also counts as an edge, which is safe but stops Nova. These sensors are made for 40 mm and more, so check that they read a floor 15 mm away as near. If they do not, do not drive.
+4. **Stair sensors, one at a time.** Slide each corner past the table's edge: `X stair` each time. Try the darkest and the shiniest floor you have: a floor it cannot see also counts as an edge, which is safe but stops Nova. Do this above a shiny floor too: a shiny surface 60 cm or more below can fool these sensors into seeing a near floor. If a corner past the edge does not say `X stair` every time, do not drive. Then slide the tray about on the flat table: `X stair` should never come. If it does, check the 14 mm first, then raise `DROP_MM` in `nova.ino` a little, never above 60, and test the edges again.
 5. Leave the 2 A fuse out and switch the power bank on. Send `M love`; the eyes turn pink.
 6. Switch off, fit the 2 A fuse, switch on. Plug one servo into channel 0 (head turn), with nothing fitted to it. `M happy` moves that channel; it holds the nod on channel 1 still. Send `M happy`, then `E 1` at least every 5 seconds. It should move gently, then go limp when you stop. Send `M happy`, `E 1`, then `E 0`: it should go limp at once. After 20 seconds of only `E 1` it should go limp by itself, until the next `M`.
 7. Fit the ears, tail and head at 90 degrees. Servos differ in how far they turn, so check that nothing touches the body and tighten `LOW_LIMIT` and `HIGH_LIMIT` in `nova.ino` if it does. If the ears go down when Nova is curious, or the head nods the wrong way, change the sign in `move()`.
-8. Wheels, still in the air but with the stair sensors seeing a surface. Send `E 1` and `W 30 30` together, twice a second. Both wheels should turn forward; if one does not, swap that motor's two wires. Check `W 30 0` turns the left one. Stop sending: they stop within a second. For the next two checks **keep sending `E 1` and `W 30 30` twice a second all the way through**, because Nova only reports these while it is trying to go forward. Put your hand 20 cm in front: they stop, and it prints `X near`. Take your hand away, and with gloves on hold a tyre still: both stop within about a second and it prints `X stall`. If that never happens lower `STUCK` in `nova.ino`; if it happens on its own, raise it.
+8. Wheels, still in the air but with the stair sensors seeing a surface. Send `E 1` and `W 30 30` together, twice a second. Both wheels should turn forward; if one does not, swap that motor's two wires. Check `W 30 0` turns the left one. Stop sending: they stop within a second. For the next checks **keep sending `E 1` and `W 30 30` twice a second all the way through**, because Nova only reports these while it is trying to move. Put your hand 20 cm in front: they stop, and it prints `X near`. Now put your hand 20 cm behind instead: they keep turning. Swap to `W -30 -30`: your hand behind stops them with `X near`, and a hand in front does not. With nothing behind and `M love` wagging the tail, `X near` should not come; if it does, the rear sensor can see the tail or the floor. Go back to `W 30 30`, and with gloves on hold a tyre still: both stop within about a second and it prints `X stall`. If that never happens lower `STUCK` in `nova.ino`; if it happens on its own, raise it.
 9. Connect the Pi, with the body still open and the wheels still in the air. Tick "Robot may drive around" in the companion app and check each arrow turns the wheels the right way, and that letting go stops them.
-10. Drive with the app on a hard floor, with your hand ready. It should stop before a wall. Then test an edge: a sturdy low platform about 10 cm high, with cushions all round. Drive at the edge forwards, backwards and at a slant from each side. It must stop ten times out of ten, at the fastest the app can drive it. If it is not ten, lower `WHEEL_TOP` and start again.
+10. Drive with the app on a hard floor, with your hand ready. It should stop before a wall, forwards and backwards. Then test an edge: a sturdy low platform about 10 cm high, with cushions all round. Drive at the edge forwards, backwards and at a slant from each side. It must stop ten times out of ten, at the fastest the app can drive it. If it is not ten, lower `WHEEL_TOP` and start again.
 11. Close the body, then repeat step 10 once more.
 
 ## Serial protocol
@@ -173,7 +174,7 @@ Keep the wheels off the table, on a block, until step 10.
 |---|---|
 | `R` | Ready |
 | `X stair` | Stopped at an edge |
-| `X near` | Wants to go forward, but something is in the way |
+| `X near` | Something is in the way, ahead when going forward or behind when going back |
 | `X tilt` | Tipped over or picked up |
 | `X stall` | A wheel is stuck |
 | `X fault` | A sensor is not answering |
