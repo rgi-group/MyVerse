@@ -102,8 +102,12 @@ export function connect(onMessage) {
       // Off is told at once, on only when it is saved.
       for (const m of out) if (m.settings) for (const k of withheld) m.settings[k] = false
     }
-    if (failing !== unsaved.length > 0) out.push({ t: 'saved', ok: failing })
+    const ok = !unsaved.length, erasing = unsaved.some(([m]) => m.t === 'reset')
+    if (failing === ok) out.push({ t: 'saved', ok, erasing })
+    else if (!ok && msg.t === 'reset') out.unshift({ t: 'saved', ok, erasing })
     for (const m of out) { tabs?.postMessage(m); onMessage(m) }
+    // all: everything told here is saved. Another tab may hold something this save does not, so it is not told.
+    if (ok) onMessage({ t: 'saved', ok, erasing, all: true })
   }
 
   return {

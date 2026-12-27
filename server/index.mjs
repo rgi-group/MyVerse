@@ -2,7 +2,7 @@
 // serves the game and the companion app, holds the shared universe, and drives the body.
 import http from 'node:http'
 import net from 'node:net'
-import { readFile, writeFile, rename, mkdir, stat } from 'node:fs/promises'
+import { readFile, writeFile, rename, mkdir, stat, link, copyFile } from 'node:fs/promises'
 import { gzip } from 'node:zlib'
 import { promisify } from 'node:util'
 import path from 'node:path'
@@ -34,10 +34,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     throw new Error(`The saved universe could not be opened, so MyVerse did not start. The file was left as it is: ${e.message}`)
   })
   if (text !== null) {
-    // A damaged save is set aside, never overwritten.
     try { saved = JSON.parse(text) } catch {
-      await rename(file, `${file}.damaged-${Date.now()}`)
-      log('The saved universe could not be read. It was set aside and a new one started, with voice and moving switched off.')
+      log('The saved universe could not be read. A new one is started, with voice and moving switched off.')
       // What the grown-up had switched off cannot be known any more, so nothing starts switched on.
       saved = { version: 1, settings: { voice: false, motion: false } }
       damaged = true
@@ -48,7 +46,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   // save() resolves to whether everything so far is on disk.
   // A switch counts as on once a save made after it was last switched on has reached the disk.
   const SWITCHES = ['voice', 'motion', 'roam'], since = { voice: 0, motion: 0, roam: 0 }
-  let tick = 0, savedAt = 0
+  // tick counts every change. savedAt is the last one on disk, resetAt the last start over.
+  let tick = 0, savedAt = 0, resetAt = 0
   let body, dirty = false, writing = Promise.resolve(true), healthy = true, owed = null, resets = 0, newest = 0
   let onDisk = structuredClone(universe.state.settings)
   const save = () => {
@@ -57,6 +56,14 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     const json = JSON.stringify(universe.state), settings = structuredClone(universe.state.settings), at = tick
     writing = writing.then(async () => {
       await writeFile(`${file}.tmp`, json)
+      // A damaged save is kept under another name, never lost. It stays in place until this very moment,
+      // so if its replacement cannot be written, the next start finds it damaged again and keeps things off.
+      if (damaged) {
+        const aside = `${file}.damaged-${Date.now()}`
+        await link(file, aside).catch(() => copyFile(file, aside)) // some disks have no links
+        damaged = false
+        log('The damaged universe was set aside.')
+      }
       await rename(`${file}.tmp`, file) // atomic, so pulling the plug cannot leave half a file
       onDisk = settings
       savedAt = at
@@ -64,7 +71,9 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       return true
     }).catch((e) => { dirty = true; log(`Could not save: ${e.message}`); return false })
       .then((ok) => {
-        if (ok !== healthy) { healthy = ok; broadcast({ t: 'saved', ok }) }
+        const news = ok || healthy // each save that works is told, a failing one only when it begins to fail
+        healthy = ok
+        if (news) broadcast(savedNews())
         // A settings change whose own save failed is told once a later save has it on disk.
         if (ok && owed) { broadcast(latest(whole(owed))); owed = null }
         return ok
@@ -129,6 +138,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     onStatus: (connected) => broadcast({ t: 'body', connected }),
     onEvent: stopNews,
   })
+  // all: everything sent before this is on disk. erasing: a start over is not on disk yet.
+  const savedNews = () => ({ t: 'saved', ok: healthy, all: savedAt === tick, erasing: resetAt > savedAt })
   function broadcast(msg) {
     const text = JSON.stringify(msg)
     for (const c of wss.clients) if (c.readyState === 1) c.send(text)
@@ -179,11 +190,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     if (msg?.t === 'follow') { body.follow(msg.on === true); return broadcast(roamNews()) }
     const before = { ...universe.state.settings }
     const out = universe.handle(msg)
-    if (out.some((m) => m.t === 'settings' || m.t === 'state')) {
-      tick++
-      for (const k of SWITCHES) if (universe.state.settings[k] && !before[k]) since[k] = tick
-    }
-    if (out.length || msg.t === 'active') dirty = true
+    if (out.length || msg.t === 'active') { dirty = true; tick++ }
+    for (const k of SWITCHES) if (universe.state.settings[k] && !before[k]) since[k] = tick
     for (const m of out) {
       // The body obeys a switch-off at once. A switch-on reaches it, and is shown, only after it is on disk,
       // so "motion off" on the phone is still off after a power cut.
@@ -196,6 +204,9 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       } else if (m.t === 'state') {
         // Starting over replaces the settings, so older settings news must not arrive after it.
         resets++
+        // A power cut before the save would bring the old adventure back, so that it is not saved yet is told first.
+        resetAt = tick
+        broadcast(savedNews())
         broadcast(whole(m))
         tellSaved(m.settings)
       } else broadcast(m)
@@ -205,7 +216,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   }
   body.settings(heard())
   // What replaces a damaged save goes to disk now, or a power cut would bring back a new start with everything switched on.
-  if (damaged) { dirty = true; await save() }
+  if (damaged) { dirty = true; tick++; await save() }
 
   wss.on('connection', (ws) => {
     let budget = 40
@@ -221,7 +232,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     ws.send(JSON.stringify(whole(universe.snapshot())))
     ws.send(JSON.stringify({ t: 'body', connected: body.connected() }))
     ws.send(JSON.stringify(roamNews()))
-    ws.send(JSON.stringify({ t: 'saved', ok: healthy }))
+    ws.send(JSON.stringify(savedNews()))
   })
   const heartbeat = setInterval(() => {
     for (const c of wss.clients) {

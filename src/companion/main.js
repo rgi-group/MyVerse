@@ -4,11 +4,11 @@ import { STOPS } from '../shared/stops.js'
 
 const $ = (id) => document.getElementById(id)
 const LIKES = { stars: 'Stars', planets: 'Planets', life: 'Life', build: 'Building' }
-let settings = null, tapped = false, body = false, lost = false, quiz = null, roam = { following: false, canFollow: false, stop: null }, held = null
+let settings = null, tapped = false, body = false, lost = false, quiz = null, roam = { following: false, canFollow: false, stop: null }, held = null, resets = 0
 
 drawFace($('face'))
 const link = connect((m) => {
-  if (m.t === 'state') { showNova(m.nova); showSettings(m.settings); showQuiz(m.quiz) }
+  if (m.t === 'state') { showNova(m.nova); showSettings(m.settings); showQuiz(m.quiz); showResets(m.resets) }
   if (m.t === 'settings') showSettings(m.settings)
   // Quiet at once. The switch itself still shows what is saved.
   if (m.t === 'voice') { settings.voice = m.voice; if (!m.voice) speak('') }
@@ -32,9 +32,14 @@ const link = connect((m) => {
   }
   if (m.t === 'body') { body = m.connected; if (body) speak(''); showRoam() }
   if (m.t === 'roam') { roam = m; showRoam() }
-  if (m.t === 'saved') $('unsaved').hidden = m.ok
+  if (m.t === 'saved') { $('unerased').hidden = !m.erasing; $('unsaved').hidden = m.ok || !!m.erasing }
 })
 
+// Fewer than before means that the last start over was lost before it was saved.
+function showResets(n) {
+  if (n < resets) $('say').textContent = 'Starting over was not saved, so the old adventure is back.'
+  resets = n
+}
 function showQuiz(q) {
   quiz = q
   const ask = []

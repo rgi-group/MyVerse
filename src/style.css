@@ -113,9 +113,9 @@ dialog form { display: flex; justify-content: space-between; align-items: center
 .badge { display: grid; gap: 2px; align-content: start; padding: 10px 12px; border-radius: 16px; background: #efecf2; color: #5d5468; font-size: 14px; line-height: 1.25 }
 .badge b { font-size: 16px; color: var(--ink) }
 .badge.earned { background: var(--yellow); color: var(--ink); box-shadow: inset 0 -4px #dba20f }
-#unsaved { background: #fff3c4; color: #3a2a00; border: 2px solid #d99a00; border-radius: 14px; padding: 8px 14px; margin: 0; font-weight: 600 }
-#unsaved[hidden] { display: none }
-body[data-view] > #unsaved { position: fixed; top: calc(var(--t, 12px) + 64px); left: 50%; transform: translateX(-50%); max-width: calc(100vw - 28px); z-index: 5 }
+#unsaved, #unerased { background: #fff3c4; color: #3a2a00; border: 2px solid #d99a00; border-radius: 14px; padding: 8px 14px; margin: 0; font-weight: 600 }
+#unsaved[hidden], #unerased[hidden] { display: none }
+body[data-view] > :is(#unsaved, #unerased) { position: fixed; top: calc(var(--t, 12px) + 64px); left: 50%; transform: translateX(-50%); max-width: calc(100vw - 28px); z-index: 5 }
 #pad { display: grid; grid-template-columns: repeat(3, minmax(64px, 96px)); gap: 8px; justify-content: center; margin: 8px 0; touch-action: none }
 #pad button { min-height: 64px; font-size: 1.4rem }
 #pad button:nth-child(1) { grid-area: 1 / 2 }

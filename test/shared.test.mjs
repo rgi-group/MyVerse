@@ -362,3 +362,44 @@ test('a creature set free but lost before it was saved is offered again, once', 
   lab.settled(has)
   assert.equal((await page()).lost({}), null) // it was saved, so a later start over does not bring it back
 })
+
+// Pages of one tab, each one just loaded, that share what the tab holds.
+function labs(t) {
+  const store = new Map(), was = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) } })
+  t.after(() => { delete globalThis.sessionStorage; if (was) Object.defineProperty(globalThis, 'sessionStorage', was) })
+  return () => import(`../src/game/kept.js?lab=${Math.random()}`)
+}
+
+test('a start over forgets the creatures from before it, also one found out later, and nothing else does', async (t) => {
+  const page = labs(t), u = new Universe(), draft = { genome: 'ACGT', mixed: false }
+  const count = () => u.snapshot().resets
+  let lab = await page()
+  lab.keep('Mars', draft, [], count())
+  u.handle({ t: 'settings', nickname: 'Ada' })
+  lab.restarted(count())
+  lab.restarted(undefined) // an older base station does not say
+  lab = await page()
+  assert.deepEqual(lab.lost({}), draft)
+  lab.keep('Mars', draft, [], count())
+  u.handle({ t: 'reset' })
+  lab = await page() // the page was away when it happened
+  lab.restarted(count())
+  assert.equal(lab.lost({}), null)
+  // After a start over that was lost again, the next one still counts.
+  lab.keep('Mars', draft, [], 1)
+  lab.restarted(0)
+  lab.restarted(1)
+  assert.equal(lab.lost({}), null)
+})
+
+test('several creatures lost before they were saved are offered one at a time, without the saved ones', async (t) => {
+  const page = labs(t), draft = (genome) => ({ genome, mixed: false })
+  let lab = await page()
+  for (const g of ['A', 'C', 'G']) lab.keep('Mars', draft(g), [], 0)
+  lab.settled({ Mars: { creatures: [{ id: 1, genome: 'C' }] } })
+  lab = await page()
+  assert.deepEqual([lab.lost({}), lab.lost({}), lab.lost({})], [draft('A'), draft('G'), null])
+  for (let i = 0; i < 20; i++) lab.keep('Mars', draft(String(i)), [], 0)
+  assert.deepEqual(lab.lost({}), draft('12')) // only the last eight are kept
+})

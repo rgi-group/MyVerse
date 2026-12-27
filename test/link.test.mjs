@@ -257,3 +257,39 @@ test('a switch-on is told only once it is saved, a switch-off at once', async (t
   await soon()
   assert.deepEqual(told(heard), on)
 })
+
+test('without a base station, only the tab that saved is told that all it has is saved', async (t) => {
+  const { disk } = browser()
+  const mine = [], heard = []
+  const game = connect((m) => mine.push(m)), companion = connect((m) => heard.push(m))
+  t.after(() => { game.stop(); companion.stop() })
+  const news = () => mine.findLast((m) => m.t === 'saved')
+  game.send(block(0))
+  assert.equal(news()?.all, true)
+  disk.full = true
+  game.send(block(1))
+  assert.ok(!news().all)
+  disk.full = false
+  game.send(block(2))
+  assert.equal(news().all, true)
+  await soon()
+  assert.ok(heard.some((m) => m.t === 'saved' && m.ok))
+  assert.ok(!heard.some((m) => m.all))
+})
+
+test('without a base station, a start over that could not be saved is told as such until it is', (t) => {
+  for (const already of [false, true]) {
+    const { disk } = browser()
+    const mine = []
+    const game = connect((m) => mine.push(m))
+    t.after(() => game.stop())
+    const news = () => mine.findLast((m) => m.t === 'saved')
+    disk.full = true
+    if (already) game.send(block(0))
+    game.send({ t: 'reset' })
+    assert.equal(news().erasing, true)
+    disk.full = false
+    game.send(block(1))
+    assert.equal(news().erasing, false)
+  }
+})

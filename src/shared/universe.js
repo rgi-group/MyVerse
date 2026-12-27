@@ -34,8 +34,9 @@ export class Universe {
   }
 
   snapshot() {
-    const { names, worlds, settings, brain } = this.state
-    return { t: 'state', names, worlds, settings, nova: novaView(brain), quiz: brain.quiz }
+    const { names, worlds, settings, brain, changed } = this.state
+    // resets: how many times someone started over, so a page can tell that it happened.
+    return { t: 'state', names, worlds, settings, nova: novaView(brain), quiz: brain.quiz, resets: changed.reset ?? 0 }
   }
 
   world(id) {

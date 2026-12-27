@@ -214,6 +214,24 @@ test('what replaces a damaged save is on disk before anything else happens', asy
   assert.deepEqual({ voice, motion }, { voice: false, motion: false })
 })
 
+test('when a damaged save cannot be replaced, the next start still has nothing switched on', async (t) => {
+  const real = fs.writeFile
+  const swap = (f) => { fs.writeFile = f; syncBuiltinESMExports() }
+  t.after(() => swap(real))
+  swap(async (to, ...rest) => { if (String(to).endsWith('.tmp')) throw new Error('disk full'); return real(to, ...rest) })
+  const { app, dir, file } = await boot(t, '{"version":1,')
+  await assert.rejects(app.close(), /could not be saved/i)
+  assert.equal(await readFile(file, 'utf8'), '{"version":1,') // still there, so it is found damaged again
+  swap(real)
+  const again = await startServer({ port: 0, dist: dir, file, log() {} })
+  t.after(() => again.close().catch(() => {}))
+  const { voice, motion } = again.universe.state.settings
+  assert.deepEqual({ voice, motion }, { voice: false, motion: false })
+  const aside = (await readdir(dir)).filter((f) => f.includes('damaged'))
+  assert.equal(aside.length, 1)
+  assert.equal(await readFile(path.join(dir, aside[0]), 'utf8'), '{"version":1,')
+})
+
 test('a save that cannot be opened stops the start and is left alone', async (t) => {
   const real = fs.readFile
   const swap = (f) => { fs.readFile = f; syncBuiltinESMExports() }
@@ -544,4 +562,42 @@ test('switched off and on again, it is not shown as on by an older save, also af
     for (let i = reset ? 3 : 2; i > 0; i--) await saves.pass()
     await phone.until((m) => m.t === 'settings' && m.settings.voice && m.settings.motion && m.settings.roam) // told once it is saved
   })
+})
+
+test('a page is told that everything it was sent is saved only when it is', async (t) => {
+  const saves = holdSaves(t)
+  const { app } = await boot(t)
+  const game = connect(app.port)
+  assert.equal((await game.until((m) => m.t === 'saved')).all, true)
+  game.seen.length = 0
+  game.send(JSON.stringify({ t: 'life', world: 'sol:Mars', genome: 'A'.repeat(24) }))
+  await game.until((m) => m.t === 'world')
+  // A page that connects now is sent the creature, but it is not on disk yet.
+  const late = connect(app.port)
+  const news = await late.until((m) => m.t === 'saved')
+  assert.equal(late.seen[0].worlds['sol:Mars'].creatures.length, 1)
+  assert.deepEqual([news.ok, news.all], [true, false])
+  assert.ok(!game.seen.some((m) => m.t === 'saved'))
+  await saves.pass()
+  await Promise.all([game, late].map((p) => p.until((m) => m.t === 'saved' && m.all)))
+})
+
+test('a start over is told as not saved yet until it is, and is tried again', async (t) => {
+  const saves = holdSaves(t)
+  const { app, file } = await boot(t, JSON.stringify({ version: 1, names: { 'u:1': 'Old' }, settings: { nickname: 'Ada' } }))
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'saved')
+  phone.seen.length = 0
+  phone.send(JSON.stringify({ t: 'reset' }))
+  await phone.until((m) => m.t === 'state')
+  assert.equal(phone.seen[0].erasing, true) // told before the empty adventure is shown
+  await saves.fail()
+  assert.equal((await phone.until((m) => m.t === 'saved' && !m.ok)).erasing, true)
+  const late = connect(app.port)
+  assert.equal((await late.until((m) => m.t === 'saved')).erasing, true)
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).settings.nickname, 'Ada')
+  await saves.pass() // nobody did anything: the server tries again by itself
+  await phone.until((m) => m.t === 'saved' && m.ok && !m.erasing)
+  const { names, settings } = JSON.parse(await readFile(file, 'utf8'))
+  assert.deepEqual([names, settings.nickname], [{}, 'Explorer'])
 })
