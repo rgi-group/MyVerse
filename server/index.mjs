@@ -135,8 +135,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     for (const k of ['voice', 'motion', 'roam']) settings[k] &&= onDisk[k]
     return { ...m, settings }
   }
-  // The Pi's own voice follows the same rule: off at once, on only when the save has it.
-  const heard = () => ({ ...universe.state.settings, voice: universe.state.settings.voice && onDisk.voice })
+  // The body follows the same rule: voice, moving and driving go off at once, and on only when the save has it.
+  const heard = () => whole({ settings: universe.state.settings }).settings
   const roamNews = () => ({ t: 'roam', following: body.following(), canFollow: body.canFollow(), stop: body.reason() })
   // Nova says why it stopped, but not over and over when the same thing keeps happening.
   let told = null, toldAt = 0
@@ -156,8 +156,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     owed = null
     save().then((ok) => {
       if (ok && era === resets) broadcast(latest(copy))
-      // A start over came after this change: its news must not undo that, but what is now on disk is still told.
-      else if (ok) broadcast(latest(whole({ t: 'settings', settings: universe.state.settings })))
+      // A start over came after this change: its news must not undo that, but what is now on disk is still told, and nothing newer that is not.
+      else if (ok) broadcast(latest({ t: 'settings', settings: { ...structuredClone(onDisk), nickname: universe.state.settings.nickname } }))
       else if (!ok && mine === newest) owed = copy // a newer change has its own news
     })
   }
@@ -169,7 +169,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     const out = universe.handle(msg)
     if (out.length || msg.t === 'active') dirty = true
     for (const m of out) {
-      // The body obeys at once, but a setting is only shown as changed after it is on disk,
+      // The body obeys a switch-off at once. A switch-on reaches it, and is shown, only after it is on disk,
       // so "motion off" on the phone is still off after a power cut.
       if (m.t === 'settings') {
         // The game goes quiet at once, as the body does. The other settings still wait for the save.

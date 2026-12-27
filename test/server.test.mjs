@@ -425,3 +425,45 @@ test('the companion is told why the robot stopped, and Nova says so once', async
   assert.equal(phone.seen.filter((m) => m.t === 'roam').at(-1).stop, 'stair')
   await app.close()
 })
+
+test('the wheels are not allowed to turn until switching driving on is saved', async (t) => {
+  let port
+  const sent = []
+  class Serial extends EventEmitter {
+    constructor() { super(); port = this }
+    open(cb) { this.isOpen = true; cb(null) }
+    write(line) { sent.push(String(line)) }
+    close() { this.isOpen = false }
+  }
+  const saves = holdSaves(t)
+  const { app } = await boot(t, JSON.stringify({ version: 1, settings: { motion: true, roam: false } }), { serial: 'x', Serial })
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'roam')
+  port.emit('data', Buffer.from('R\n'))
+  phone.send(JSON.stringify({ t: 'settings', roam: true }))
+  await phone.until((m) => m.t === 'sound')
+  phone.send(JSON.stringify({ t: 'drive', x: 0, y: 1 }))
+  await new Promise((ok) => setTimeout(ok, 300))
+  assert.ok(!sent.some((l) => /^W -?[1-9]/.test(l)))
+  await saves.pass()
+  await phone.until((m) => m.t === 'settings' && m.settings.roam)
+  phone.send(JSON.stringify({ t: 'drive', x: 0, y: 1 }))
+  await new Promise((ok) => setTimeout(ok, 300))
+  assert.ok(sent.some((l) => /^W [1-9]/.test(l)))
+})
+
+test('a switch-off made after a start over is not told as saved by an older save', async (t) => {
+  const saves = holdSaves(t)
+  const { app } = await boot(t, JSON.stringify({ version: 1, settings: { motion: true } }))
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'state')
+  phone.send(JSON.stringify({ t: 'settings', nickname: 'Pip' }))
+  await phone.until((m) => m.t === 'sound')
+  phone.send(JSON.stringify({ t: 'reset' }))
+  await phone.until((m) => m.t === 'state' && phone.seen.indexOf(m) > 0)
+  phone.send(JSON.stringify({ t: 'settings', motion: false }))
+  await phone.until((m) => m === phone.seen.filter((x) => x.t === 'sound')[1])
+  phone.seen.length = 0
+  await saves.pass()
+  assert.equal((await phone.until((m) => m.t === 'settings')).settings.motion, true)
+})
