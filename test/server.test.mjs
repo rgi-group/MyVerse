@@ -105,6 +105,31 @@ test('a save that fails is reported, not hidden', async () => {
   await assert.rejects(app.close(), /could not be saved/i)
 })
 
+test('voice off reaches every browser at once, even while saving fails, and old news cannot undo it', async () => {
+  const { app, dir } = await boot()
+  const phone = connect(app.port), game = connect(app.port)
+  await Promise.all([phone.until((m) => m.t === 'state'), game.until((m) => m.t === 'state')])
+  // The first save is still under way when the voice goes off.
+  phone.send(JSON.stringify({ t: 'settings', nickname: 'Ada' }))
+  phone.send(JSON.stringify({ t: 'settings', voice: false }))
+  phone.send(JSON.stringify({ t: 'touch' }))
+  await game.until((m) => m.t === 'nova')
+  const off = game.seen.findIndex((m) => m.t === 'voice' && m.voice === false)
+  assert.ok(off >= 0 && off < game.seen.findIndex((m) => m.t === 'nova')) // quiet before Nova's next words
+  await game.until((m) => m.t === 'settings' && m.settings.nickname === 'Ada')
+  await game.until((m) => m === game.seen.filter((x) => x.t === 'settings')[1])
+  assert.ok(game.seen.slice(off).every((m) => m.t !== 'settings' || m.settings.voice === false))
+  // Switching it on again is only told once it is saved.
+  await rm(dir, { recursive: true })
+  game.seen.length = 0
+  phone.send(JSON.stringify({ t: 'settings', voice: true }))
+  await game.until((m) => m.t === 'saved' && !m.ok)
+  assert.ok(!game.seen.some((m) => m.t === 'voice' || m.t === 'settings'))
+  phone.send(JSON.stringify({ t: 'settings', voice: false }))
+  await game.until((m) => m.t === 'voice' && m.voice === false)
+  await assert.rejects(app.close(), /could not be saved/i)
+})
+
 test('a damaged save is kept aside', async () => {
   const { app, dir } = await boot('{"version":1,')
   await app.close()

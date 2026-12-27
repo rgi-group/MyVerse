@@ -86,3 +86,63 @@ test('recovering from a failed save keeps what another tab saved meanwhile', (t)
   assert.equal(saved().settings.motion, false)
   assert.equal(mine.findLast((m) => m.t === 'state').settings.motion, false) // and this tab shows it
 })
+
+// Two tabs, where the first one's save of msg fails and saving then works again.
+function failed(t, before, msg) {
+  const { disk, saved } = browser()
+  const mine = []
+  const game = connect((m) => mine.push(m)), companion = connect(() => {})
+  t.after(() => { game.stop(); companion.stop() })
+  for (const m of before) game.send(m)
+  disk.full = true
+  game.send(msg)
+  disk.full = false
+  return { game, companion, disk, saved, mine }
+}
+const xs = (state) => state.worlds['sol:Mars'].blocks.map((b) => b.x).sort()
+
+test('a start over that could not be saved does not erase what another tab saved later', (t) => {
+  const { game, companion, saved, mine } = failed(t, [block(0)], { t: 'reset' })
+  companion.send(block(1))
+  game.send(block(2))
+  assert.deepEqual(xs(saved()), [0, 1, 2])
+  assert.deepEqual(xs(mine.findLast((m) => m.t === 'state')), [0, 1, 2]) // and this tab shows it is all still there
+  assert.equal(mine.findLast((m) => m.t === 'saved').ok, true)
+})
+
+test('a start over that could not be saved is saved later when no other tab has saved', (t) => {
+  const { game, saved } = failed(t, [block(0)], { t: 'reset' })
+  game.send(block(2))
+  assert.deepEqual(xs(saved()), [2])
+})
+
+test('a removal that could not be saved does not take a newer block in the same place', (t) => {
+  const gone = { t: 'unbuild', world: 'sol:Mars', x: 0, y: 0, z: 0 }
+  const { game, companion, saved } = failed(t, [block(0)], gone)
+  companion.send(gone)
+  companion.send({ ...block(0), kind: 'teal' })
+  game.send(block(1))
+  assert.deepEqual(saved().worlds['sol:Mars'].blocks.map((b) => b.kind), ['teal', 'red'])
+})
+
+test('a setting that could not be saved does not undo a newer one, but others are kept', (t) => {
+  const { game, companion, saved } = failed(t, [], { t: 'settings', voice: true, sound: false, nickname: 'Ada' })
+  companion.send({ t: 'settings', voice: false })
+  game.send(block(0))
+  const { voice, sound, nickname } = saved().settings
+  assert.deepEqual({ voice, sound, nickname }, { voice: false, sound: false, nickname: 'Ada' })
+})
+
+test('what no longer fits is forgotten, and what does fit waits until it is really saved', (t) => {
+  const { game, companion, disk, saved } = failed(t, [block(0)], block(1))
+  disk.full = true
+  game.send(block(2))
+  disk.full = false
+  companion.send({ ...block(1), kind: 'teal' })
+  disk.full = true
+  game.send(block(3)) // block 1 is taken now, and saving still fails
+  disk.full = false
+  companion.send({ t: 'unbuild', world: 'sol:Mars', x: 1, y: 0, z: 0 })
+  game.send(block(4))
+  assert.deepEqual(xs(saved()), [0, 2, 3, 4])
+})

@@ -52,7 +52,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       .then((ok) => {
         if (ok !== healthy) { healthy = ok; broadcast({ t: 'saved', ok }) }
         // A settings change whose own save failed is told once a later save has it on disk.
-        if (ok && owed) { broadcast(latestSound(owed)); owed = null }
+        if (ok && owed) { broadcast(latest(owed)); owed = null }
         return ok
       })
     return writing
@@ -119,8 +119,13 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     const text = JSON.stringify(msg)
     for (const c of wss.clients) if (c.readyState === 1) c.send(text)
   }
-  // Sound is told at once, so late news of an older save must not switch it back.
-  const latestSound = (m) => { m.settings.sound = universe.state.settings.sound; return m }
+  // Sound, and voice going off, are told at once, so late news of an older save must not switch them back.
+  const latest = (m) => {
+    const { sound, voice } = universe.state.settings
+    m.settings.sound = sound
+    m.settings.voice &&= voice
+    return m
+  }
   const roamNews = () => ({ t: 'roam', following: body.following(), canFollow: body.canFollow(), stop: body.reason() })
   // Nova says why it stopped, but not over and over when the same thing keeps happening.
   let told = null, toldAt = 0
@@ -146,10 +151,12 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       if (m.t === 'settings') {
         // The game goes quiet at once, as the body does. The other settings still wait for the save.
         broadcast({ t: 'sound', sound: m.settings.sound !== false })
+        // So does every browser that speaks for Nova. Switching the voice on waits for the save.
+        if (!m.settings.voice) broadcast({ t: 'voice', voice: false })
         // A copy, so a later change cannot alter what this save is reported to hold.
         const copy = structuredClone(m), era = resets
         owed = null
-        save().then((ok) => { if (era !== resets) return; if (ok) broadcast(latestSound(copy)); else owed = copy })
+        save().then((ok) => { if (era !== resets) return; if (ok) broadcast(latest(copy)); else owed = copy })
       } else {
         // Starting over replaces the settings, so older settings news must not arrive after it.
         if (m.t === 'state') { resets++; owed = null }

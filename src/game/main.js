@@ -82,6 +82,9 @@ const link = connect((m) => {
   } else if (m.t === 'sound') {
     setSound(m.sound)
     if (m.sound && touched) mood(moodSeed())
+  } else if (m.t === 'voice') {
+    state.settings.voice = m.voice
+    if (!m.voice) speak('')
   } else if (m.t === 'saved') {
     $('unsaved').hidden = m.ok
   } else if (m.t === 'named') {

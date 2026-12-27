@@ -42,19 +42,32 @@ export function connect(onMessage) {
     setTimeout(() => { if (!everOnline) goLocal() }, 2500)
   } else goLocal()
 
+  // Another tab has saved since: start from its copy, and redo what we could not save, but
+  // never at the cost of its newer work. What is not redone is forgotten, not tried again later.
+  function adopt(text) {
+    const was = new Universe(parse(seen)).state.settings
+    seen = text
+    local = new Universe(parse(text))
+    const is = { ...local.state.settings }
+    unsaved = unsaved.flatMap(([m, at]) => {
+      // Erasing was meant for what was there then, not for what is there now.
+      if (m.t === 'reset' || m.t === 'unbuild') return []
+      // A setting the other tab changed stays as it set it.
+      if (m.t === 'settings') m = Object.fromEntries(Object.entries(m).filter(([k]) => was[k] === is[k]))
+      // No answer means it no longer fits, except for these two, which can count without one.
+      return local.handle(m, at).length || m.t === 'event' || m.t === 'active' ? [[m, at]] : []
+    })
+  }
+
   function change(msg) {
-    const now = Date.now(), text = read(), news = []
-    // Another tab has saved since: start from its copy, and redo what we could not save.
+    const now = Date.now(), text = read(), news = [], failing = unsaved.length > 0
     if (text && text !== seen) {
-      seen = text
-      local = new Universe(parse(text))
-      for (const [m, at] of unsaved) local.handle(m, at)
-      if (unsaved.length) news.push(local.snapshot())
+      adopt(text)
+      if (failing) news.push(local.snapshot())
     }
     // Copies, so the game never holds live references into the universe.
     const out = structuredClone([...news, ...local.handle(msg, now)])
     if (!out.length && msg.t !== 'active') return
-    const failing = unsaved.length > 0
     try {
       const next = JSON.stringify(local.state)
       localStorage.setItem(KEY, next)

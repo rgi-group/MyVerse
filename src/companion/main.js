@@ -10,6 +10,8 @@ drawFace($('face'))
 const link = connect((m) => {
   if (m.t === 'state') { showNova(m.nova); showSettings(m.settings); showQuiz(m.quiz) }
   if (m.t === 'settings') showSettings(m.settings)
+  // Quiet at once. The switch itself still shows what is saved.
+  if (m.t === 'voice') { settings.voice = m.voice; if (!m.voice) speak('') }
   if (m.t === 'nova') {
     showNova(m.nova)
     if (m.say) $('say').textContent = m.say
