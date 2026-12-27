@@ -186,3 +186,16 @@ test('a switch-off that could not be saved is not redone once another tab has se
   game.send(block(0))
   assert.equal(saved().settings.sound, true)
 })
+
+test('play that could not be saved is not put back after another tab starts over', (t) => {
+  const { disk, saved } = browser()
+  const a = connect(() => {}), b = connect(() => {})
+  t.after(() => { a.stop(); b.stop() })
+  disk.full = true
+  a.send(block(0))
+  disk.full = false
+  b.send({ t: 'reset' })
+  a.send({ t: 'settings', sound: false })
+  assert.equal(saved().worlds['sol:Mars'], undefined)
+  assert.equal(saved().settings.sound, false)
+})

@@ -53,7 +53,8 @@ export function connect(onMessage) {
     const last = Object.assign({}, ...pending.filter((m) => m.t === 'settings'))
     // Erasing was meant for what was there then, not for what is there now. What was done around it
     // goes too: a start over takes all the play with it, a removal takes all that happened in its place.
-    const restarted = pending.some((m) => m.t === 'reset')
+    // A start over saved by another tab counts the same: play from before it is not put back.
+    const restarted = pending.some((m) => m.t === 'reset') || (is.reset ?? 0) !== (was.reset ?? 0)
     const place = (m) => JSON.stringify([m.world, m.x, m.y, m.z])
     const emptied = new Set(pending.filter((m) => m.t === 'unbuild').map(place))
     unsaved = unsaved.flatMap(([m, at]) => {

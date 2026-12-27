@@ -39,7 +39,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   const universe = new Universe(saved)
 
   // save() resolves to whether everything so far is on disk.
-  let dirty = false, writing = Promise.resolve(true), healthy = true, owed = null, resets = 0, newest = 0
+  let body, dirty = false, writing = Promise.resolve(true), healthy = true, owed = null, resets = 0, newest = 0
   let onDisk = structuredClone(universe.state.settings)
   const save = () => {
     if (!dirty) return writing
@@ -49,6 +49,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       await writeFile(`${file}.tmp`, json)
       await rename(`${file}.tmp`, file) // atomic, so pulling the plug cannot leave half a file
       onDisk = settings
+      body?.settings(heard()) // a voice switched on may now be heard
       return true
     }).catch((e) => { dirty = true; log(`Could not save: ${e.message}`); return false })
       .then((ok) => {
@@ -111,7 +112,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))
   })
 
-  const body = await createBody({
+  body = await createBody({
     path: serial, Serial, speech, log,
     onTouch: () => apply({ t: 'touch' }),
     onStatus: (connected) => broadcast({ t: 'body', connected }),
@@ -134,6 +135,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     for (const k of ['voice', 'motion', 'roam']) settings[k] &&= onDisk[k]
     return { ...m, settings }
   }
+  // The Pi's own voice follows the same rule: off at once, on only when the save has it.
+  const heard = () => ({ ...universe.state.settings, voice: universe.state.settings.voice && onDisk.voice })
   const roamNews = () => ({ t: 'roam', following: body.following(), canFollow: body.canFollow(), stop: body.reason() })
   // Nova says why it stopped, but not over and over when the same thing keeps happening.
   let told = null, toldAt = 0
@@ -144,7 +147,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     told = why; toldAt = Date.now()
     const m = universe.nova({ say: STOPS[why], mood: universe.state.brain.mood })
     broadcast(m)
-    body.react(m, settings)
+    body.react(m, heard())
   }
   // Tells everyone the settings once they are on disk.
   function tellSaved(settings) {
@@ -153,6 +156,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     owed = null
     save().then((ok) => {
       if (ok && era === resets) broadcast(latest(copy))
+      // A start over came after this change: its news must not undo that, but what is now on disk is still told.
+      else if (ok) broadcast(latest(whole({ t: 'settings', settings: universe.state.settings })))
       else if (!ok && mine === newest) owed = copy // a newer change has its own news
     })
   }
@@ -178,11 +183,11 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
         broadcast(whole(m))
         tellSaved(m.settings)
       } else broadcast(m)
-      if (m.t === 'nova') body.react(m, universe.state.settings)
-      if (m.t === 'settings' || m.t === 'state') { body.settings(universe.state.settings); broadcast(roamNews()) }
+      if (m.t === 'nova') body.react(m, heard())
+      if (m.t === 'settings' || m.t === 'state') { body.settings(heard()); broadcast(roamNews()) }
     }
   }
-  body.settings(universe.state.settings)
+  body.settings(heard())
 
   wss.on('connection', (ws) => {
     let budget = 40

@@ -144,7 +144,7 @@ export class Universe {
         // Erases the adventure. What the grown-up switched off stays off.
         const { changed } = this.state
         this.state = newState()
-        this.state.changed = { ...changed, nickname: (changed.nickname ?? 0) + 1 }
+        this.state.changed = { ...changed, nickname: (changed.nickname ?? 0) + 1, reset: (changed.reset ?? 0) + 1 }
         Object.assign(this.state.settings, { voice: settings.voice, sound: settings.sound, motion: settings.motion, roam: settings.roam === true, playMinutes: settings.playMinutes })
         return [this.snapshot()]
       }

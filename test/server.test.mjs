@@ -169,6 +169,22 @@ test('a new page and a start over do not show the voice as on before that is sav
   assert.equal((await later.until((m) => m.t === 'state')).settings.voice, true)
 })
 
+test('a switch-on saved just before a failed start over is still told', async (t) => {
+  const saves = holdSaves(t)
+  const { app } = await boot(t, JSON.stringify({ version: 1, settings: { voice: false, motion: false } }))
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'state')
+  phone.send(JSON.stringify({ t: 'settings', voice: true, motion: true }))
+  await phone.until((m) => m.t === 'sound')
+  phone.seen.length = 0
+  phone.send(JSON.stringify({ t: 'reset' }))
+  await phone.until((m) => m.t === 'state')
+  await saves.pass()
+  await saves.fail()
+  const { voice, motion } = (await phone.until((m) => m.t === 'settings')).settings
+  assert.deepEqual({ voice, motion }, { voice: true, motion: true })
+})
+
 test('a failed voice-off is not told after a newer voice-on', async (t) => {
   const saves = holdSaves(t)
   const { app } = await boot(t)
