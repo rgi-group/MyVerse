@@ -23,6 +23,7 @@ const dayOf = (now) => { const d = new Date(now); return `${d.getFullYear()}-${d
 export const newState = () => ({
   version: 1, brain: newBrain(), names: {}, worlds: {}, nextId: 1,
   settings: { nickname: 'Explorer', voice: true, sound: true, motion: true, roam: false, playMinutes: 0 },
+  changed: {}, // how many times each setting has been set, so a tab can tell when another one did
   play: { day: '', ms: 0, last: 0, told: false },
 })
 
@@ -129,6 +130,7 @@ export class Universe {
         break
       }
       case 'settings':
+        for (const k of Object.keys(settings)) if (k in msg) this.state.changed[k] = (this.state.changed[k] ?? 0) + 1
         if ('nickname' in msg) settings.nickname = cleanText(msg.nickname, 16) || 'Explorer'
         if (typeof msg.voice === 'boolean') settings.voice = msg.voice
         if (typeof msg.sound === 'boolean') settings.sound = msg.sound
@@ -138,11 +140,14 @@ export class Universe {
         return [{ t: 'settings', settings }]
       case 'active': // still playing, for example just looking around
         break
-      case 'reset':
+      case 'reset': {
         // Erases the adventure. What the grown-up switched off stays off.
+        const { changed } = this.state
         this.state = newState()
+        this.state.changed = { ...changed, nickname: (changed.nickname ?? 0) + 1 }
         Object.assign(this.state.settings, { voice: settings.voice, sound: settings.sound, motion: settings.motion, roam: settings.roam === true, playMinutes: settings.playMinutes })
         return [this.snapshot()]
+      }
       default:
         return []
     }

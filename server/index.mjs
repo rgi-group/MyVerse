@@ -39,14 +39,16 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   const universe = new Universe(saved)
 
   // save() resolves to whether everything so far is on disk.
-  let dirty = false, writing = Promise.resolve(true), healthy = true, owed = null, resets = 0
+  let dirty = false, writing = Promise.resolve(true), healthy = true, owed = null, resets = 0, newest = 0
+  let onDisk = structuredClone(universe.state.settings)
   const save = () => {
     if (!dirty) return writing
     dirty = false
-    const json = JSON.stringify(universe.state)
+    const json = JSON.stringify(universe.state), settings = structuredClone(universe.state.settings)
     writing = writing.then(async () => {
       await writeFile(`${file}.tmp`, json)
       await rename(`${file}.tmp`, file) // atomic, so pulling the plug cannot leave half a file
+      onDisk = settings
       return true
     }).catch((e) => { dirty = true; log(`Could not save: ${e.message}`); return false })
       .then((ok) => {
@@ -126,6 +128,12 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     m.settings.voice &&= voice
     return m
   }
+  // The whole state, for a new page or after starting over. What is being switched on shows once it is saved.
+  const whole = (m) => {
+    const settings = { ...m.settings }
+    for (const k of ['voice', 'motion', 'roam']) settings[k] &&= onDisk[k]
+    return { ...m, settings }
+  }
   const roamNews = () => ({ t: 'roam', following: body.following(), canFollow: body.canFollow(), stop: body.reason() })
   // Nova says why it stopped, but not over and over when the same thing keeps happening.
   let told = null, toldAt = 0
@@ -137,6 +145,16 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     const m = universe.nova({ say: STOPS[why], mood: universe.state.brain.mood })
     broadcast(m)
     body.react(m, settings)
+  }
+  // Tells everyone the settings once they are on disk.
+  function tellSaved(settings) {
+    // A copy, so a later change cannot alter what this save is reported to hold.
+    const copy = structuredClone({ t: 'settings', settings }), era = resets, mine = ++newest
+    owed = null
+    save().then((ok) => {
+      if (ok && era === resets) broadcast(latest(copy))
+      else if (!ok && mine === newest) owed = copy // a newer change has its own news
+    })
   }
   function apply(msg) {
     // Driving is not part of the adventure, so it is never stored: after a restart the robot stands still.
@@ -153,15 +171,13 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
         broadcast({ t: 'sound', sound: m.settings.sound !== false })
         // So does every browser that speaks for Nova. Switching the voice on waits for the save.
         if (!m.settings.voice) broadcast({ t: 'voice', voice: false })
-        // A copy, so a later change cannot alter what this save is reported to hold.
-        const copy = structuredClone(m), era = resets
-        owed = null
-        save().then((ok) => { if (era !== resets) return; if (ok) broadcast(latest(copy)); else owed = copy })
-      } else {
+        tellSaved(m.settings)
+      } else if (m.t === 'state') {
         // Starting over replaces the settings, so older settings news must not arrive after it.
-        if (m.t === 'state') { resets++; owed = null }
-        broadcast(m)
-      }
+        resets++
+        broadcast(whole(m))
+        tellSaved(m.settings)
+      } else broadcast(m)
       if (m.t === 'nova') body.react(m, universe.state.settings)
       if (m.t === 'settings' || m.t === 'state') { body.settings(universe.state.settings); broadcast(roamNews()) }
     }
@@ -179,7 +195,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       if (budget-- <= 0) return
       try { apply(JSON.parse(data)) } catch { /* not a valid message */ }
     })
-    ws.send(JSON.stringify(universe.snapshot()))
+    ws.send(JSON.stringify(whole(universe.snapshot())))
     ws.send(JSON.stringify({ t: 'body', connected: body.connected() }))
     ws.send(JSON.stringify(roamNews()))
     ws.send(JSON.stringify({ t: 'saved', ok: healthy }))

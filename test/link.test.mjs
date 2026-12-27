@@ -146,3 +146,43 @@ test('what no longer fits is forgotten, and what does fit waits until it is real
   game.send(block(4))
   assert.deepEqual(xs(saved()), [0, 2, 3, 4])
 })
+
+test('a block placed and removed again while saving failed does not come back', (t) => {
+  const { game, companion, disk, saved } = failed(t, [], block(0))
+  disk.full = true
+  game.send(block(1))
+  game.send({ t: 'unbuild', world: 'sol:Mars', x: 0, y: 0, z: 0 })
+  disk.full = false
+  companion.send(block(2))
+  game.send(block(3))
+  assert.deepEqual(xs(saved()), [1, 2, 3])
+})
+
+test('play around a start over that could not be saved goes with it, but a switch-off is kept', (t) => {
+  const { game, companion, disk, saved } = failed(t, [block(0)], { t: 'reset' })
+  disk.full = true
+  game.send(block(1))
+  game.send({ t: 'settings', voice: false })
+  disk.full = false
+  companion.send(block(2))
+  game.send(block(3))
+  assert.deepEqual(xs(saved()), [0, 2, 3])
+  assert.equal(saved().settings.voice, false)
+})
+
+test('a switch-on that could not be saved is not redone after another tab has set it, or saved at all', (t) => {
+  for (const others of [[{ t: 'settings', voice: true }, { t: 'settings', voice: false }], [block(1)]]) {
+    const { game, companion, saved } = failed(t, [{ t: 'settings', voice: false }], { t: 'settings', voice: true })
+    for (const m of others) companion.send(m)
+    game.send(block(0))
+    assert.equal(saved().settings.voice, false)
+  }
+})
+
+test('a switch-off that could not be saved is not redone once another tab has set it since', (t) => {
+  const { game, companion, saved } = failed(t, [], { t: 'settings', sound: false })
+  companion.send({ t: 'settings', sound: false })
+  companion.send({ t: 'settings', sound: true })
+  game.send(block(0))
+  assert.equal(saved().settings.sound, true)
+})

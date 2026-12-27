@@ -45,15 +45,22 @@ export function connect(onMessage) {
   // Another tab has saved since: start from its copy, and redo what we could not save, but
   // never at the cost of its newer work. What is not redone is forgotten, not tried again later.
   function adopt(text) {
-    const was = new Universe(parse(seen)).state.settings
+    const was = new Universe(parse(seen)).state.changed
     seen = text
     local = new Universe(parse(text))
-    const is = { ...local.state.settings }
+    const is = { ...local.state.changed }
+    const pending = unsaved.map(([m]) => m)
+    const last = Object.assign({}, ...pending.filter((m) => m.t === 'settings'))
+    // Erasing was meant for what was there then, not for what is there now. What was done around it
+    // goes too: a start over takes all the play with it, a removal takes all that happened in its place.
+    const restarted = pending.some((m) => m.t === 'reset')
+    const place = (m) => JSON.stringify([m.world, m.x, m.y, m.z])
+    const emptied = new Set(pending.filter((m) => m.t === 'unbuild').map(place))
     unsaved = unsaved.flatMap(([m, at]) => {
-      // Erasing was meant for what was there then, not for what is there now.
-      if (m.t === 'reset' || m.t === 'unbuild') return []
-      // A setting the other tab changed stays as it set it.
-      if (m.t === 'settings') m = Object.fromEntries(Object.entries(m).filter(([k]) => was[k] === is[k]))
+      if (m.t === 'settings') {
+        // A setting another tab has set since stays as it set it, and nothing is switched on late.
+        m = Object.fromEntries(Object.entries(m).filter(([k]) => k === 't' || (was[k] === is[k] && last[k] !== true)))
+      } else if (restarted || ((m.t === 'build' || m.t === 'unbuild') && emptied.has(place(m)))) return []
       // No answer means it no longer fits, except for these two, which can count without one.
       return local.handle(m, at).length || m.t === 'event' || m.t === 'active' ? [[m, at]] : []
     })

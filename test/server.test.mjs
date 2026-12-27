@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, readFile, mkdir, readdir, rm } from 'node:fs/promises'
+import fs, { mkdtemp, writeFile, readFile, mkdir, readdir, rm } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
+import { syncBuiltinESMExports } from 'node:module'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,13 +10,16 @@ import { WebSocket } from 'ws'
 import { startServer } from '../server/index.mjs'
 import { createBody } from '../server/body.mjs'
 
-async function boot(saved, options) {
+async function boot(t, saved, options) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'myverse-'))
   await mkdir(path.join(dir, 'dist'))
   await writeFile(path.join(dir, 'dist', 'index.html'), 'hello')
   const file = path.join(dir, 'universe.json')
   if (saved) await writeFile(file, saved)
-  return { dir, file, app: await startServer({ port: 0, dist: path.join(dir, 'dist'), file, log() {}, ...options }) }
+  const app = await startServer({ port: 0, dist: path.join(dir, 'dist'), file, log() {}, ...options })
+  // Also after a failed check, or the server would keep the tests from ending. Some tests break saving on purpose.
+  t.after(() => app.close().catch(() => {}))
+  return { dir, file, app }
 }
 function connect(port, origin = `http://localhost:${port}`, host = `localhost:${port}`) {
   const ws = new WebSocket(`ws://localhost:${port}/ws`, { headers: { origin, host } })
@@ -26,8 +30,8 @@ function connect(port, origin = `http://localhost:${port}`, host = `localhost:${
   return ws
 }
 
-test('game and companion share one universe, and it is saved', async () => {
-  const { app, file } = await boot()
+test('game and companion share one universe, and it is saved', async (t) => {
+  const { app, file } = await boot(t)
   const game = connect(app.port), phone = connect(app.port)
   await Promise.all([game.until((m) => m.t === 'state'), phone.until((m) => m.t === 'state')])
   game.send('not json')
@@ -38,8 +42,8 @@ test('game and companion share one universe, and it is saved', async () => {
   assert.equal(JSON.parse(await readFile(file, 'utf8')).worlds['sol:Mars'].blocks.length, 1)
 })
 
-test('other websites cannot connect', async () => {
-  const { app } = await boot()
+test('other websites cannot connect', async (t) => {
+  const { app } = await boot(t)
   const refused = (ws) => new Promise((ok, bad) => { ws.on('error', ok); ws.on('open', () => bad(new Error('connected'))) })
   await refused(connect(app.port, 'http://evil.example'))
   // DNS rebinding: a hostile name pointed at this machine, so Origin and Host agree.
@@ -53,16 +57,16 @@ test('other websites cannot connect', async () => {
   await app.close()
 })
 
-test('only files inside dist are served', async () => {
-  const { app } = await boot()
+test('only files inside dist are served', async (t) => {
+  const { app } = await boot(t)
   const get = (p) => new Promise((ok) => http.get({ port: app.port, path: p }, (r) => { r.resume(); ok(r.statusCode) }))
   assert.equal(await get('/'), 200)
   for (const p of ['/../universe.json', '/%2e%2e/universe.json', '/..%2funiverse.json', '/%00', '/%zz']) assert.notEqual(await get(p), 200, p)
   await app.close()
 })
 
-test('big files are sent squashed, and not sent again when the browser already has them', async () => {
-  const { app, dir } = await boot()
+test('big files are sent squashed, and not sent again when the browser already has them', async (t) => {
+  const { app, dir } = await boot(t)
   await writeFile(path.join(dir, 'dist', 'big.js'), 'let stars = 1\n'.repeat(500))
   const get = (headers) => new Promise((ok) => http.get({ port: app.port, path: '/big.js', headers }, (r) => { let n = 0; r.on('data', (d) => { n += d.length }); r.on('end', () => ok({ code: r.statusCode, head: r.headers, bytes: n })) }))
   const plain = await get({})
@@ -78,8 +82,8 @@ test('big files are sent squashed, and not sent again when the browser already h
   await app.close()
 })
 
-test('settings are on disk before anyone is told', async () => {
-  const { app, file } = await boot()
+test('settings are on disk before anyone is told', async (t) => {
+  const { app, file } = await boot(t)
   const phone = connect(app.port)
   await phone.until((m) => m.t === 'state')
   phone.send(JSON.stringify({ t: 'settings', motion: false }))
@@ -88,8 +92,8 @@ test('settings are on disk before anyone is told', async () => {
   await app.close()
 })
 
-test('a save that fails is reported, not hidden', async () => {
-  const { app, dir } = await boot()
+test('a save that fails is reported, not hidden', async (t) => {
+  const { app, dir } = await boot(t)
   const phone = connect(app.port)
   await phone.until((m) => m.t === 'state')
   await rm(dir, { recursive: true })
@@ -105,8 +109,8 @@ test('a save that fails is reported, not hidden', async () => {
   await assert.rejects(app.close(), /could not be saved/i)
 })
 
-test('voice off reaches every browser at once, even while saving fails, and old news cannot undo it', async () => {
-  const { app, dir } = await boot()
+test('voice off reaches every browser at once, even while saving fails, and old news cannot undo it', async (t) => {
+  const { app, dir } = await boot(t)
   const phone = connect(app.port), game = connect(app.port)
   await Promise.all([phone.until((m) => m.t === 'state'), game.until((m) => m.t === 'state')])
   // The first save is still under way when the voice goes off.
@@ -130,8 +134,57 @@ test('voice off reaches every browser at once, even while saving fails, and old 
   await assert.rejects(app.close(), /could not be saved/i)
 })
 
-test('a damaged save is kept aside', async () => {
-  const { app, dir } = await boot('{"version":1,')
+// Holds every save until the test says how it ends. Call it before boot, so cleaning up frees the saves first.
+function holdSaves(t) {
+  const real = fs.writeFile, waiting = []
+  let held = true
+  const swap = (f) => { fs.writeFile = f; syncBuiltinESMExports() }
+  swap(async (to, ...rest) => {
+    if (held && String(to).endsWith('.tmp')) await new Promise((ok, bad) => waiting.push({ ok, bad }))
+    return real(to, ...rest)
+  })
+  const next = async () => { while (!waiting.length) await new Promise((ok) => setTimeout(ok, 5)); return waiting.shift() }
+  t.after(() => { held = false; for (const w of waiting) w.ok(); swap(real) })
+  return { pass: async () => (await next()).ok(), fail: async () => (await next()).bad(new Error('disk full')) }
+}
+
+test('a new page and a start over do not show the voice as on before that is saved', async (t) => {
+  const saves = holdSaves(t)
+  const { app } = await boot(t, JSON.stringify({ version: 1, settings: { voice: false, motion: false } }))
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'state')
+  phone.send(JSON.stringify({ t: 'settings', voice: true, motion: true }))
+  await phone.until((m) => m.t === 'sound')
+  const late = connect(app.port)
+  const { voice, motion } = (await late.until((m) => m.t === 'state')).settings
+  assert.deepEqual({ voice, motion }, { voice: false, motion: false })
+  phone.seen.length = 0
+  phone.send(JSON.stringify({ t: 'reset' }))
+  assert.equal((await phone.until((m) => m.t === 'state')).settings.voice, false)
+  assert.ok(!phone.seen.some((m) => m.t === 'settings'))
+  await saves.pass()
+  await saves.pass()
+  assert.equal((await phone.until((m) => m.t === 'settings')).settings.voice, true) // told once it is saved
+  const later = connect(app.port)
+  assert.equal((await later.until((m) => m.t === 'state')).settings.voice, true)
+})
+
+test('a failed voice-off is not told after a newer voice-on', async (t) => {
+  const saves = holdSaves(t)
+  const { app } = await boot(t)
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'state')
+  phone.send(JSON.stringify({ t: 'settings', voice: false }))
+  phone.send(JSON.stringify({ t: 'settings', voice: true }))
+  await phone.until((m) => m === phone.seen.filter((x) => x.t === 'sound')[1])
+  await saves.fail()
+  await saves.pass()
+  await phone.until((m) => m.t === 'settings' && m.settings.voice)
+  assert.deepEqual(phone.seen.filter((m) => m.t === 'settings').map((m) => m.settings.voice), [true])
+})
+
+test('a damaged save is kept aside', async (t) => {
+  const { app, dir } = await boot(t, '{"version":1,')
   await app.close()
   assert.ok((await readdir(dir)).some((f) => f.includes('damaged')))
 })
@@ -332,7 +385,7 @@ test('many phones driving at once cannot hold up a stop', async (t) => {
   body.close()
 })
 
-test('the companion is told why the robot stopped, and Nova says so once', async () => {
+test('the companion is told why the robot stopped, and Nova says so once', async (t) => {
   let port
   class Serial extends EventEmitter {
     constructor() { super(); port = this }
@@ -340,7 +393,7 @@ test('the companion is told why the robot stopped, and Nova says so once', async
     write() {}
     close() { this.isOpen = false }
   }
-  const { app } = await boot(null, { serial: 'x', Serial })
+  const { app } = await boot(t, null, { serial: 'x', Serial })
   const phone = connect(app.port)
   await phone.until((m) => m.t === 'roam' && m.stop === null)
   port.emit('data', Buffer.from('R\nX tilt\nX ok\n')) // carried about with driving switched off: nothing to say
