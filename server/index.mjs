@@ -5,7 +5,6 @@ import net from 'node:net'
 import { readFile, writeFile, rename, mkdir, stat } from 'node:fs/promises'
 import { gzip } from 'node:zlib'
 import { promisify } from 'node:util'
-import { existsSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -28,14 +27,20 @@ const isOurs = (name) => net.isIP(name.replace(/^\[|\]$/g, '')) > 0 || NAMES.has
 
 export async function startServer({ port = 8080, dist = path.join(root, 'dist'), file = path.join(root, 'data', 'universe.json'), serial, Serial, speech = false, log = console.log } = {}) {
   await mkdir(path.dirname(file), { recursive: true })
-  let saved = null
-  if (existsSync(file)) {
+  let saved = null, damaged = false
+  // A save that is there but cannot be read just now may be fine, so it is left alone and nothing starts.
+  const text = await readFile(file, 'utf8').catch((e) => {
+    if (e.code === 'ENOENT') return null
+    throw new Error(`The saved universe could not be opened, so MyVerse did not start. The file was left as it is: ${e.message}`)
+  })
+  if (text !== null) {
     // A damaged save is set aside, never overwritten.
-    try { saved = JSON.parse(await readFile(file, 'utf8')) } catch {
+    try { saved = JSON.parse(text) } catch {
       await rename(file, `${file}.damaged-${Date.now()}`)
       log('The saved universe could not be read. It was set aside and a new one started, with voice and moving switched off.')
       // What the grown-up had switched off cannot be known any more, so nothing starts switched on.
       saved = { version: 1, settings: { voice: false, motion: false } }
+      damaged = true
     }
   }
   const universe = new Universe(saved)
@@ -61,7 +66,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       .then((ok) => {
         if (ok !== healthy) { healthy = ok; broadcast({ t: 'saved', ok }) }
         // A settings change whose own save failed is told once a later save has it on disk.
-        if (ok && owed) { broadcast(latest(owed)); owed = null }
+        if (ok && owed) { broadcast(latest(whole(owed))); owed = null }
         return ok
       })
     return writing
@@ -135,7 +140,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     m.settings.voice &&= voice
     return m
   }
-  // The whole state, for a new page or after starting over. What is being switched on shows once it is saved.
+  // For everything that shows the settings: what is being switched on shows once it is saved.
   const whole = (m) => {
     const settings = { ...m.settings }
     for (const k of SWITCHES) settings[k] &&= since[k] <= savedAt
@@ -161,9 +166,9 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     const copy = structuredClone({ t: 'settings', settings }), era = resets, mine = ++newest
     owed = null
     save().then((ok) => {
-      if (ok && era === resets) broadcast(latest(copy))
+      if (ok && era === resets) broadcast(latest(whole(copy)))
       // A start over came after this change: its news must not undo that, but what is now on disk is still told, and nothing newer that is not.
-      else if (ok) broadcast(latest({ t: 'settings', settings: { ...structuredClone(onDisk), nickname: universe.state.settings.nickname } }))
+      else if (ok) broadcast(latest(whole({ t: 'settings', settings: { ...onDisk, nickname: universe.state.settings.nickname } })))
       else if (!ok && mine === newest) owed = copy // a newer change has its own news
     })
   }
@@ -199,6 +204,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     }
   }
   body.settings(heard())
+  // What replaces a damaged save goes to disk now, or a power cut would bring back a new start with everything switched on.
+  if (damaged) { dirty = true; await save() }
 
   wss.on('connection', (ws) => {
     let budget = 40

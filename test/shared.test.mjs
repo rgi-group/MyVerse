@@ -330,3 +330,35 @@ test('driving is off until a grown-up allows it, and starting over keeps their c
   u.handle({ t: 'settings', roam: 'yes' })
   assert.equal(u.state.settings.roam, true)
 })
+
+test('an answer to an earlier quiz does not close a later one with the same choice', () => {
+  const u = new Universe()
+  u.state.brain.facts.mars = { box: 0, due: 0 }
+  const quiz = { id: 'mars', q: 'Why is Mars red?', options: ['Rusty dust', 'It is on fire', 'Red plants'] }
+  u.state.brain.quiz = quiz
+  assert.deepEqual(u.handle({ t: 'answer', choice: 'It is on fire', quiz: 'venus' }), [])
+  assert.equal(u.state.brain.quiz.id, 'mars')
+  assert.equal(u.handle({ t: 'answer', choice: 'Rusty dust', quiz: 'mars' })[0].right, true)
+  u.state.brain.quiz = quiz
+  assert.equal(u.handle({ t: 'answer', choice: 'Rusty dust' })[0].right, true) // an older page does not say which quiz
+})
+
+test('a creature set free but lost before it was saved is offered again, once', async (t) => {
+  const store = new Map(), was = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) } })
+  t.after(() => { delete globalThis.sessionStorage; if (was) Object.defineProperty(globalThis, 'sessionStorage', was) })
+  let pages = 0
+  const page = () => import(`../src/game/kept.js?page=${pages++}`) // each one is a page just loaded
+  const draft = { genome: 'ACGT', mixed: true }, twin = { id: 1, genome: 'ACGT' }
+  const without = { Mars: { creatures: [twin] } }, has = { Mars: { creatures: [twin, { id: 2, genome: 'ACGT' }] } }
+  let lab = await page()
+  lab.keep('Mars', draft, new Set([1]))
+  assert.equal(lab.lost(has), null) // it is there
+  lab.settled(without) // saved, but without it
+  lab = await page()
+  assert.deepEqual(lab.lost(without), draft)
+  assert.equal(lab.lost(without), null)
+  lab.keep('Mars', draft, new Set([1]))
+  lab.settled(has)
+  assert.equal((await page()).lost({}), null) // it was saved, so a later start over does not bring it back
+})

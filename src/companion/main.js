@@ -45,7 +45,7 @@ function showQuiz(q) {
   $('quiz').replaceChildren(...ask, ...(q?.options ?? []).map((o) => {
     const b = document.createElement('button')
     b.textContent = o
-    b.onclick = () => link.send({ t: 'answer', choice: o })
+    b.onclick = () => link.send({ t: 'answer', choice: o, quiz: q.id })
     return b
   }))
 }

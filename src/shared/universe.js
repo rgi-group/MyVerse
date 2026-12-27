@@ -65,6 +65,8 @@ export class Universe {
         feel({ kind: 'touch' })
         break
       case 'answer': {
+        // An answer to an earlier quiz does not count for this one. Older pages do not say which they mean.
+        if (msg.quiz !== undefined && msg.quiz !== brain.quiz?.id) return []
         const reply = answer(brain, msg.choice, now)
         if (reply) out.push(this.nova(reply))
         break

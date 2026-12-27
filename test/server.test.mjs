@@ -208,6 +208,29 @@ test('a damaged save is kept aside', async (t) => {
   assert.ok((await readdir(dir)).some((f) => f.includes('damaged')))
 })
 
+test('what replaces a damaged save is on disk before anything else happens', async (t) => {
+  const { file } = await boot(t, '{"version":1,')
+  const { voice, motion } = JSON.parse(await readFile(file, 'utf8')).settings // as after a power cut right now
+  assert.deepEqual({ voice, motion }, { voice: false, motion: false })
+})
+
+test('a save that cannot be opened stops the start and is left alone', async (t) => {
+  const real = fs.readFile
+  const swap = (f) => { fs.readFile = f; syncBuiltinESMExports() }
+  t.after(() => swap(real))
+  swap(async (from, ...rest) => {
+    if (String(from).endsWith('universe.json')) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
+    return real(from, ...rest)
+  })
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'myverse-')), file = path.join(dir, 'universe.json')
+  await writeFile(file, '{"version":1}')
+  const start = startServer({ port: 0, dist: dir, file, log() {} })
+  t.after(() => start.then((app) => app.close(), () => {}))
+  await assert.rejects(start, /could not be opened.*left as it is.*EIO/)
+  assert.deepEqual(await readdir(dir), ['universe.json'])
+  assert.equal(await real(file, 'utf8'), '{"version":1}')
+})
+
 // In small steps, because each line leaves from a timer that the line before it started.
 const pass = (t, ms) => { for (let i = 0; i < ms; i += 5) t.mock.timers.tick(5) }
 
@@ -502,4 +525,23 @@ test('after a switch-off that is not saved yet, switching on again waits for its
   phone.send(JSON.stringify({ t: 'drive', x: 0, y: 1 }))
   await new Promise((ok) => setTimeout(ok, 300))
   assert.ok(sent.some((l) => /^W [1-9]/.test(l)))
+})
+
+test('switched off and on again, it is not shown as on by an older save, also after a start over', async (t) => {
+  for (const reset of [false, true]) await t.test(reset ? 'with a start over' : 'without', async (t) => {
+    const saves = holdSaves(t)
+    const { app } = await boot(t, JSON.stringify({ version: 1, settings: { voice: true, motion: true, roam: true } }))
+    const phone = connect(app.port)
+    await phone.until((m) => m.t === 'saved')
+    phone.send(JSON.stringify({ t: 'settings', nickname: 'Pip' }))
+    await phone.until((m) => m.t === 'sound')
+    if (reset) phone.send(JSON.stringify({ t: 'reset' }))
+    for (const on of [false, true]) phone.send(JSON.stringify({ t: 'settings', voice: on, motion: on, roam: on }))
+    await phone.until((m) => m === phone.seen.filter((x) => x.t === 'sound')[2])
+    await saves.pass()
+    const { voice, motion, roam } = (await phone.until((m) => m.t === 'settings')).settings
+    assert.deepEqual({ voice, motion, roam }, { voice: false, motion: false, roam: false })
+    for (let i = reset ? 3 : 2; i > 0; i--) await saves.pass()
+    await phone.until((m) => m.t === 'settings' && m.settings.voice && m.settings.motion && m.settings.roam) // told once it is saved
+  })
 })

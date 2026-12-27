@@ -1,6 +1,9 @@
 import { Universe } from './universe.js'
 
 const KEY = 'myverse-v1'
+const SWITCHES = ['voice', 'motion', 'roam']
+// What the grown-up had switched off cannot be known when the save cannot be read, so nothing starts switched on.
+const UNKNOWN = { version: 1, settings: { voice: false, motion: false } }
 
 // One connection for the game and the companion app. If a base station (the Pi) answers,
 // it owns the universe. If not, this browser keeps its own copy and everything still works.
@@ -8,9 +11,11 @@ export function connect(onMessage) {
   let ws = null, local = null, everOnline = false, stopped = false, tabs = null
   let seen = null // the saved text our copy is based on
   let unsaved = [] // what happened here since saving began to fail: [message, time]
+  const withheld = new Set() // switched on here, but not saved yet, so not told to anyone
 
-  const read = () => { try { return localStorage.getItem(KEY) } catch { return null } }
-  const parse = (text) => { try { return JSON.parse(text) } catch { return null } }
+  // null when nothing was saved yet, undefined when the browser will not say.
+  const read = () => { try { return localStorage.getItem(KEY) } catch { return undefined } }
+  const parse = (text) => { try { return text === null ? null : JSON.parse(text) } catch { return UNKNOWN } }
 
   function goLocal() {
     if (local || everOnline) return
@@ -48,6 +53,7 @@ export function connect(onMessage) {
     const was = new Universe(parse(seen)).state.changed
     seen = text
     local = new Universe(parse(text))
+    withheld.clear()
     const is = { ...local.state.changed }
     const pending = unsaved.map(([m]) => m)
     const last = Object.assign({}, ...pending.filter((m) => m.t === 'settings'))
@@ -74,15 +80,28 @@ export function connect(onMessage) {
       adopt(text)
       if (failing) news.push(local.snapshot())
     }
+    const before = { ...local.state.settings }
     // Copies, so the game never holds live references into the universe.
     const out = structuredClone([...news, ...local.handle(msg, now)])
     if (!out.length && msg.t !== 'active') return
+    const { settings } = local.state
+    for (const k of SWITCHES) {
+      if (!settings[k]) withheld.delete(k)
+      else if (!before[k]) withheld.add(k)
+    }
     try {
       const next = JSON.stringify(local.state)
       localStorage.setItem(KEY, next)
       seen = next
       unsaved = []
-    } catch { unsaved.push([msg, now]) }
+      // What an earlier failed save held back is told now.
+      if (withheld.size && !out.some((m) => m.settings)) out.push(structuredClone({ t: 'settings', settings }))
+      withheld.clear()
+    } catch {
+      unsaved.push([msg, now])
+      // Off is told at once, on only when it is saved.
+      for (const m of out) if (m.settings) for (const k of withheld) m.settings[k] = false
+    }
     if (failing !== unsaved.length > 0) out.push({ t: 'saved', ok: failing })
     for (const m of out) { tabs?.postMessage(m); onMessage(m) }
   }

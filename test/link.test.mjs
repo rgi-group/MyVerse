@@ -216,3 +216,44 @@ test('a quiz answer that could not be saved is not given to a later quiz', (t) =
   assert.equal(saved().brain.quiz?.id, 'mars') // still waiting for the child's own answer
   assert.equal(saved().worlds['sol:Mars'].blocks.length, 2)
 })
+
+test('when the saved universe cannot be read, nothing starts switched on', (t) => {
+  const { store } = browser()
+  const first = () => {
+    const heard = [], tab = connect((m) => heard.push(m))
+    t.after(() => tab.stop())
+    const { voice, motion, roam } = heard.find((m) => m.t === 'state').settings
+    return { voice, motion, roam }
+  }
+  assert.deepEqual(first(), { voice: true, motion: true, roam: false }) // a first visit is not a failure
+  store.set('myverse-v1', '{"version":1,')
+  assert.deepEqual(first(), { voice: false, motion: false, roam: false })
+  localStorage.getItem = () => { throw new Error('SecurityError') }
+  assert.deepEqual(first(), { voice: false, motion: false, roam: false })
+})
+
+test('a switch-on is told only once it is saved, a switch-off at once', async (t) => {
+  const { disk, saved } = browser()
+  const mine = [], heard = []
+  const game = connect((m) => mine.push(m)), companion = connect((m) => heard.push(m))
+  t.after(() => { game.stop(); companion.stop() })
+  const told = (list) => { const { voice, motion, roam } = list.findLast((m) => m.settings).settings; return { voice, motion, roam } }
+  const off = { voice: false, motion: false, roam: false }, on = { voice: true, motion: true, roam: true }
+  disk.full = true
+  game.send({ t: 'settings', ...off })
+  assert.deepEqual(told(mine), off)
+  game.send({ t: 'settings', ...on, nickname: 'Ada' }) // what is on disk still says on, but from before the switch-off
+  assert.deepEqual(told(mine), off)
+  assert.equal(mine.findLast((m) => m.settings).settings.nickname, 'Ada')
+  game.send({ t: 'reset' })
+  assert.equal(mine.at(-1).t, 'state')
+  assert.deepEqual(told(mine), off)
+  await soon()
+  assert.deepEqual(told(heard), off)
+  disk.full = false
+  game.send(block(0))
+  assert.equal(saved().settings.voice, true)
+  assert.deepEqual(told(mine), on)
+  await soon()
+  assert.deepEqual(told(heard), on)
+})

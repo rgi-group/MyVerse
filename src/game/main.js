@@ -14,6 +14,7 @@ import { solarPlanets, exoPlanets, imaginedPlanets, TYPE_LABEL } from '../shared
 import { GENES, INGREDIENTS, traits, fitness, evolve, breed, cycleBase, seedGenome, randomGenome } from '../shared/genome.js'
 import { nameChoices } from '../shared/names.js'
 import { connect } from '../shared/link.js'
+import { keep, settled, forget, lost } from './kept.js'
 import { drawFace, speak } from '../shared/face.js'
 
 const $ = (id) => document.getElementById(id)
@@ -38,6 +39,8 @@ let galaxy, view = 'loading', active = null, system = null, surface = null, lab 
 let tests = null, riding = false, rode = false, part = null
 let here = null, chosen = null, planet = null, planets = []
 let tool = 'look', piece = 'red', draft = null, soup = new Set(), brood = null, parents = null, release = null, quiz = null
+// joined: the next whole state is the first of a connection. saving: what happens is being saved.
+let joined = false, saving = true
 let touched = false, busy = false, found = [], jumped = false, snap = null
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -45,7 +48,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 function showQuiz(q) {
   quiz = q
   const ask = quiz && !$('say').textContent.includes(quiz.q) ? [el('p', { textContent: quiz.q })] : []
-  $('quiz').replaceChildren(...ask, ...(quiz?.options ?? []).map((o) => button(o, '', () => link.send({ t: 'answer', choice: o }))))
+  $('quiz').replaceChildren(...ask, ...(quiz?.options ?? []).map((o) => button(o, '', () => link.send({ t: 'answer', choice: o, quiz: q.id }))))
 }
 function showNova(n, say) {
   drawFace($('face'), n.mood)
@@ -58,13 +61,17 @@ function showNova(n, say) {
 // on its own or, after a dropped connection, inside the whole state.
 function freed(w) {
   if (!(view === 'lab' && release && draft?.genome === release.genome && w.creatures.some((c) => c.genome === release.genome && !release.before.has(c.id)))) return false
+  keep(planet.id, draft, release.before)
   draft = release = null
   setView('surface')
   return true
 }
 const link = connect((m) => {
+  if (m.t === 'link') joined = true
   if (m.t === 'state') {
     Object.assign(state, { names: m.names, worlds: m.worlds, settings: m.settings, nova: m.nova })
+    if (!joined && saving) forget() // someone started over
+    joined = false
     setSound(m.settings.sound !== false)
     showNova(m.nova, m.quiz ? `Do you remember? ${m.quiz.q}` : m.nova.facts ? `Welcome back, ${m.settings.nickname}! What shall we find out today?` : 'Hello! I am Nova, your robot scientist. Tap a star and let us find things out!')
     showQuiz(m.quiz)
@@ -86,7 +93,8 @@ const link = connect((m) => {
     state.settings.voice = m.voice
     if (!m.voice) speak('')
   } else if (m.t === 'saved') {
-    $('unsaved').hidden = m.ok
+    $('unsaved').hidden = saving = m.ok
+    if (m.ok) settled(state.worlds)
   } else if (m.t === 'named') {
     state.names[m.id] = m.name
     if (here?.id === m.id || chosen?.id === m.id) refresh()
@@ -361,7 +369,8 @@ function scan() {
 // ---- Life Lab ---------------------------------------------------------------------------
 function openLab() {
   lab = createLab(canvas)
-  draft = null
+  draft = lost(state.worlds)
+  if (draft) lab.show(draft.genome)
   soup = new Set()
   brood = null
   parents = null
