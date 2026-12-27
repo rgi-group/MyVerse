@@ -201,6 +201,9 @@ test('a failed voice-off is not told after a newer voice-on', async (t) => {
 
 test('a damaged save is kept aside', async (t) => {
   const { app, dir } = await boot(t, '{"version":1,')
+  const phone = connect(app.port)
+  const { voice, motion, roam } = (await phone.until((m) => m.t === 'state')).settings
+  assert.deepEqual({ voice, motion, roam }, { voice: false, motion: false, roam: false }) // nothing starts switched on
   await app.close()
   assert.ok((await readdir(dir)).some((f) => f.includes('damaged')))
 })
@@ -466,4 +469,37 @@ test('a switch-off made after a start over is not told as saved by an older save
   phone.seen.length = 0
   await saves.pass()
   assert.equal((await phone.until((m) => m.t === 'settings')).settings.motion, true)
+})
+
+test('after a switch-off that is not saved yet, switching on again waits for its own save', async (t) => {
+  let port
+  const sent = []
+  class Serial extends EventEmitter {
+    constructor() { super(); port = this }
+    open(cb) { this.isOpen = true; cb(null) }
+    write(line) { sent.push(String(line)) }
+    close() { this.isOpen = false }
+  }
+  const saves = holdSaves(t)
+  const { app } = await boot(t, JSON.stringify({ version: 1, settings: { motion: true, roam: true } }), { serial: 'x', Serial })
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'roam')
+  port.emit('data', Buffer.from('R\n'))
+  phone.send(JSON.stringify({ t: 'reset' }))
+  phone.send(JSON.stringify({ t: 'settings', roam: false }))
+  phone.send(JSON.stringify({ t: 'settings', roam: true }))
+  await phone.until((m) => m === phone.seen.filter((x) => x.t === 'sound')[1])
+  sent.length = 0
+  phone.send(JSON.stringify({ t: 'drive', x: 0, y: 1 }))
+  await new Promise((ok) => setTimeout(ok, 300))
+  assert.ok(!sent.some((l) => /^W -?[1-9]/.test(l)))
+  const late = connect(app.port)
+  assert.equal((await late.until((m) => m.t === 'state')).settings.roam, false) // the screen says the same as the robot
+  await saves.pass()
+  await saves.pass()
+  await saves.pass()
+  await phone.until(() => phone.seen.filter((m) => m.t === 'settings').length === 3 && phone.seen.at(-1))
+  phone.send(JSON.stringify({ t: 'drive', x: 0, y: 1 }))
+  await new Promise((ok) => setTimeout(ok, 300))
+  assert.ok(sent.some((l) => /^W [1-9]/.test(l)))
 })

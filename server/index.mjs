@@ -33,22 +33,28 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     // A damaged save is set aside, never overwritten.
     try { saved = JSON.parse(await readFile(file, 'utf8')) } catch {
       await rename(file, `${file}.damaged-${Date.now()}`)
-      log('The saved universe could not be read. It was set aside and a new one started.')
+      log('The saved universe could not be read. It was set aside and a new one started, with voice and moving switched off.')
+      // What the grown-up had switched off cannot be known any more, so nothing starts switched on.
+      saved = { version: 1, settings: { voice: false, motion: false } }
     }
   }
   const universe = new Universe(saved)
 
   // save() resolves to whether everything so far is on disk.
+  // A switch counts as on once a save made after it was last switched on has reached the disk.
+  const SWITCHES = ['voice', 'motion', 'roam'], since = { voice: 0, motion: 0, roam: 0 }
+  let tick = 0, savedAt = 0
   let body, dirty = false, writing = Promise.resolve(true), healthy = true, owed = null, resets = 0, newest = 0
   let onDisk = structuredClone(universe.state.settings)
   const save = () => {
     if (!dirty) return writing
     dirty = false
-    const json = JSON.stringify(universe.state), settings = structuredClone(universe.state.settings)
+    const json = JSON.stringify(universe.state), settings = structuredClone(universe.state.settings), at = tick
     writing = writing.then(async () => {
       await writeFile(`${file}.tmp`, json)
       await rename(`${file}.tmp`, file) // atomic, so pulling the plug cannot leave half a file
       onDisk = settings
+      savedAt = at
       body?.settings(heard()) // a voice switched on may now be heard
       return true
     }).catch((e) => { dirty = true; log(`Could not save: ${e.message}`); return false })
@@ -132,7 +138,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   // The whole state, for a new page or after starting over. What is being switched on shows once it is saved.
   const whole = (m) => {
     const settings = { ...m.settings }
-    for (const k of ['voice', 'motion', 'roam']) settings[k] &&= onDisk[k]
+    for (const k of SWITCHES) settings[k] &&= since[k] <= savedAt
     return { ...m, settings }
   }
   // The body follows the same rule: voice, moving and driving go off at once, and on only when the save has it.
@@ -166,7 +172,12 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     if (msg?.t === 'drive') return body.drive(Number(msg.x), Number(msg.y))
     if (msg?.t === 'stop') { body.stop(); return broadcast(roamNews()) }
     if (msg?.t === 'follow') { body.follow(msg.on === true); return broadcast(roamNews()) }
+    const before = { ...universe.state.settings }
     const out = universe.handle(msg)
+    if (out.some((m) => m.t === 'settings' || m.t === 'state')) {
+      tick++
+      for (const k of SWITCHES) if (universe.state.settings[k] && !before[k]) since[k] = tick
+    }
     if (out.length || msg.t === 'active') dirty = true
     for (const m of out) {
       // The body obeys a switch-off at once. A switch-on reaches it, and is shown, only after it is on disk,

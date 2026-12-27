@@ -199,3 +199,20 @@ test('play that could not be saved is not put back after another tab starts over
   assert.equal(saved().worlds['sol:Mars'], undefined)
   assert.equal(saved().settings.sound, false)
 })
+
+test('a quiz answer that could not be saved is not given to a later quiz', (t) => {
+  const { disk, store, saved } = browser()
+  const u = new Universe()
+  u.state.brain.facts.mars = { box: 0, due: 0 }
+  u.state.brain.quiz = { id: 'mars', q: 'Why is Mars red?', options: ['Rusty dust', 'It is on fire', 'Red plants'] }
+  store.set('myverse-v1', JSON.stringify(u.state))
+  const a = connect(() => {}), b = connect(() => {})
+  t.after(() => { a.stop(); b.stop() })
+  disk.full = true
+  a.send({ t: 'answer', choice: 'Rusty dust' })
+  disk.full = false
+  b.send(block(0))
+  a.send(block(1))
+  assert.equal(saved().brain.quiz?.id, 'mars') // still waiting for the child's own answer
+  assert.equal(saved().worlds['sol:Mars'].blocks.length, 2)
+})
