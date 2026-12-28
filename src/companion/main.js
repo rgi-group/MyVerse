@@ -1,6 +1,6 @@
 import { connect } from '../shared/link.js'
 import { drawFace, speak } from '../shared/face.js'
-import { STOPS, NEEDS_POWER_OFF } from '../shared/stops.js'
+import { STOPS, NEEDS_BUTTON } from '../shared/stops.js'
 
 const $ = (id) => document.getElementById(id)
 const LIKES = { stars: 'Stars', planets: 'Planets', life: 'Life', build: 'Building' }
@@ -258,8 +258,8 @@ function showRoam() {
     : roam.canFollow ? 'Hold an arrow to drive. Let go to stop.' : 'Hold an arrow to drive. Let go to stop. Following needs the wrist tag, which is not set up yet.'
   const why = STOPS[roam.stop] ?? ''
   if ($('roam-stop').textContent !== why) $('roam-stop').textContent = why // unchanged words are not read out again
-  // With driving off, the head, ears and tail may still be off until Nova is switched off and on.
-  const still = !on && body && settings?.motion === true && NEEDS_POWER_OFF.has(roam.stop) ? why : ''
+  // With driving off, the head, ears and tail may still be waiting for the go button.
+  const still = !on && body && settings?.motion === true && NEEDS_BUTTON.has(roam.stop) ? why : ''
   if ($('calm-stop').textContent !== still) $('calm-stop').textContent = still
 }
 let stepping = false // a keyboard step owns the drive, so a pointer leaving a button must not end it

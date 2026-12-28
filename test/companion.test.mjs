@@ -165,9 +165,9 @@ test('anyone can switch the robot off without the settings, and sees when that i
   assert.deepEqual([nodes.calm.hidden, nodes['calm-off'].hidden], [false, true])
 })
 
-test('the companion says to switch Nova off and on, with driving on and with only the head, ears and tail on', async () => {
+test('the companion says to press the go button, with driving on and with only the head, ears and tail on', async () => {
   const { nodes, hear, state } = await companion()
-  const shown = () => [nodes['roam-stop'].textContent, nodes['calm-stop'].textContent].map((s) => /switch me off with my power button/.test(s))
+  const shown = () => [nodes['roam-stop'].textContent, nodes['calm-stop'].textContent].map((s) => /press the small go button on my back/.test(s))
   hear({ t: 'body', connected: true })
   hear({ t: 'roam', following: false, canFollow: false, stop: 'tilt' })
   assert.equal(nodes.roam.hidden, true)

@@ -10,7 +10,7 @@ import path from 'node:path'
 import { WebSocket } from 'ws'
 import { startServer } from '../server/index.mjs'
 import { createBody } from '../server/body.mjs'
-import { STOPS, NEEDS_POWER_OFF } from '../src/shared/stops.js'
+import { STOPS, NEEDS_BUTTON } from '../src/shared/stops.js'
 import { randomGenome } from '../src/shared/genome.js'
 
 // The grown-up lock has its own tests in lock.test.mjs. Here every page is a grown-up's that has typed the PIN, 2580.
@@ -583,7 +583,7 @@ test('following stops within half a second of the last tag reading, and never ac
   body.close()
 })
 
-test('every stop the Arduino can report has words, ends following, and says when Nova must be switched off and on', async (t) => {
+test('every stop the Arduino can report has words, ends following, and says when the go button is needed', async (t) => {
   const sketch = await readFile(new URL('../firmware/nova/nova.ino', import.meta.url), 'utf8')
   const words = [...sketch.match(/STOPS\[STOP_KINDS\] = \{(.*)\}/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1])
   const kinds = sketch.match(/enum Stop \{ (.*), STOP_KINDS \}/)[1].split(', ')
@@ -598,13 +598,13 @@ test('every stop the Arduino can report has words, ends following, and says when
     assert.equal(body.reason(), why)
     assert.equal(body.following(), why === 'near', why)
   }
-  // Those that last until the power is switched off and on say so, in both places.
-  assert.deepEqual(words.slice(kinds.indexOf('RESTART')).sort(), [...NEEDS_POWER_OFF].sort())
-  for (const [why, say] of Object.entries(STOPS)) assert.equal(/switch me off with my power button.*on again/.test(say), NEEDS_POWER_OFF.has(why), why)
+  // Those that last until the go button is pressed say so, in both places.
+  assert.deepEqual(words.slice(kinds.indexOf('RESTART')).sort(), [...NEEDS_BUTTON].sort())
+  for (const [why, say] of Object.entries(STOPS)) assert.equal(/press the small go button on my back/.test(say), NEEDS_BUTTON.has(why), why)
   body.close()
 })
 
-test('with driving off, Nova only says why it stopped when Nova must be switched off and on', async (t) => {
+test('with driving off, Nova only says why it stopped when the go button is needed', async (t) => {
   let port
   class Serial extends EventEmitter {
     constructor() { super(); port = this }

@@ -1,6 +1,6 @@
 # Building Nova's body
 
-**Status:** the sketch compiles for an Arduino Nano (a little under 60% of its program memory), its stop rules were run on a computer against pretend sensors, and the Pi's side of the serial link is tested against a simulated port. **None of it has been tested on real hardware: not the watchdog, not the heartbeat circuit, not the stuck-wheel stop.** Do the bench test below before closing the body, and before a child plays with it.
+**Status:** the sketch compiles for an Arduino Nano (a little under 60% of its program memory), its stop rules were run on a computer against pretend sensors, and the Pi's side of the serial link is tested against a simulated port. **None of it has been tested on real hardware: not the watchdog, not the heartbeat circuit, not the go button, not the stuck-wheel stop.** Do the bench test below before closing the body, and before a child plays with it.
 
 > **Tie long hair back** before playing on the floor with Nova, and keep laces, strings and fringed rugs away from the wheels. The stuck-wheel stop acts only after something is already caught, and it can miss a weak pull.
 
@@ -32,6 +32,7 @@ The printable body's own list has the screws, filament and printed parts. These 
 | USB power bank with a USB-C port rated **5 V, 3 A or more**, safety-marked | A whole one, as bought. Never loose cells. A 2.4 A port is not enough. The port should be near the middle of a short end, and a right-angle plug may stick out 12 mm at most. The body has room for about 5,000 mAh, so expect roughly half the run time of the earlier, larger one |
 | USB-C power-only lead or inlet board with two 5.1 kΩ resistors (CC1 and CC2 to ground) | A USB-C port gives 5 V only when it sees these |
 | Power button, reached from outside | It latches: in is on, out is off. It switches everything, so it must be rated for 3 A or more |
+| **Go button**: a small push button that springs back (momentary), with 330 Ω and 10 kΩ resistors | On the back. It clears a stop. Choose one that looks and feels different from the power button |
 | 2.5 A fast glass fuse in an in-line holder, and an electronic fuse (eFuse) board set to 2.0 A | For everything. The electronic one acts fast, the glass one is its back-up |
 | 2 × 1 A fast fuses in holders | One for the motors, one for the Pi's branch. If the Pi's start-up blows its fuse, use 1.25 A there and no more |
 | Current-limit switch board set to 1.0 A, and 5 × 0.25 A resettable fuses | For the servos: the board for all of them, and one small fuse in the red wire of each |
@@ -67,7 +68,7 @@ A small pump that gives a voltage only while pin A2 keeps changing:
 2. From that capacitor's other leg, one diode to ground, with its stripe toward the capacitor, and one diode onward, with its stripe away from the capacitor.
 3. The second diode's stripe goes to the + leg of the second 10 µF capacitor. Its other leg goes to ground. The + leg is the output, to the tilt ball switch.
 
-The sketch earns one pulse for each complete, healthy round of 20 ms: A2 is high for about 10 ms and low for 10 ms, so it changes 100 times a second. It comes from the main loop alone, never from a timer. The pin stays low at the start until every sensor and the servo board have answered, whenever moving is not allowed (`E 0`, or no heartbeat from the Pi), and after every stop that needs the power switched off and on. So **with moving switched off, the wheels and servos have no power at all.**
+The sketch earns one pulse for each complete, healthy round of 20 ms: A2 is high for about 10 ms and low for 10 ms, so it changes 100 times a second. It comes from the main loop alone, never from a timer. The pin stays low at the start until every sensor and the servo board have answered, whenever moving is not allowed (`E 0`, or no heartbeat from the Pi), and after a stop that needs the go button, until it is pressed. So **with moving switched off, the wheels and servos have no power at all.**
 
 A3 tells the sketch if the line is really up. If it stays low for a tenth of a second while the heartbeat beats (and half a second has passed since it began), the tilt switch is open or a wire is off, and Nova stops with `X power`.
 
@@ -89,9 +90,11 @@ Do not join the Pi's own SDA and SCL pins to these. This bus runs at 5 V and wou
 | D0 / D1 | Leave free: they are the USB serial link |
 | A2 | The heartbeat, an output, to the heartbeat circuit |
 | A3 | Senses the power line, an input: high means power is allowed |
-| D13 | Free |
+| D13 | The go button, an input: high means pressed. The button joins 5 V, through 330 Ω, to this pin. **10 kΩ from the pin to ground** |
 
 Left and right are Nova's own.
+
+**Do not leave out the 10 kΩ at D13.** Without it nothing holds the pin low when the button is up. On some boards the Nano's own light pulls it part of the way, on others not at all. The pin can then stay high after a press, so the button stops working, or pick up noise that looks like a press and clears a stop nobody cleared. A broken button wire is safe: it reads as not pressed. The 330 Ω protects the pin while the bootloader blinks the light on D13 at each start. The Nano's own light also comes on while the button is pressed.
 
 | PCA9685 channel | Servo | Moves |
 |---|---|---|
@@ -109,25 +112,31 @@ For the lowest volume, join the amplifier's GAIN pin to its power pin through 10
 
 ## What each sensor does
 
-All of this happens in the Arduino, with no help from the Pi. If any sensor gives a read error, the sensor wires lock up, or a sensor has no news for a fifth of a second, the wheels stop and stay off until [the power is switched off and on](#switching-off-and-on).
+All of this happens in the Arduino, with no help from the Pi. If any sensor gives a read error, the sensor wires lock up, or a sensor has no news for a fifth of a second, the wheels stop and stay off until [the go button](#the-go-button) is pressed.
 
 | Sensor | What Nova does |
 |---|---|
 | Four stair sensors | Floor more than 35 mm away under any one, or no clear reading, is an edge. The wheels brake at once and will not turn toward that side. Rolling away from it still works |
 | Two front distance sensors | Slows down under 50 cm. No forward motion under 25 cm; it can still turn or back away. They can miss glass, thin chair legs and things below them |
 | Rear distance sensor | The same for rolling backwards: slows down under 50 cm, stops under 25 cm. It can still turn or go forward. There is only one, so it can miss things near the back corners |
-| Tilt sensor | Leaning about 25° or more for a tenth of a second turns the wheels and servos off. So does no floor under all four corners, which means it was picked up. They stay off until the power is switched off and on. The tilt ball switch cuts both as well, without the sketch |
-| Motor current | A motor drawing more than about 0.35 A for 0.3 seconds is stuck. The limit is lower, down to about 0.16 A, for a weakly driven one. Both wheels lose power, without a brake, until the power is switched off and on |
+| Tilt sensor | Leaning about 25° or more for a tenth of a second turns the wheels and servos off. So does no floor under all four corners, which means it was picked up. They stay off until the go button is pressed. The tilt ball switch cuts both as well, without the sketch |
+| Motor current | A motor drawing more than about 0.35 A for 0.3 seconds is stuck. The limit is lower, down to about 0.16 A, for a weakly driven one. Both wheels lose power, without a brake, until the go button is pressed |
 
 **What the stuck-wheel stop cannot do.** Motor current is the only sign it has. There are no encoders, so nothing measures whether a wheel really turns. It can miss a slowly driven wheel, and it cannot tell if a wire to A6 or A7 has come off. The current limits are estimates until they are set in the bench test. The driver chip's own limit of about 0.6 A is a second protection that needs no software.
 
-### Switching off and on
+### The go button
 
-After any of these, the wheels and servos get no power until Nova is switched off with the power button and on again: a tip or being picked up, a stuck wheel, a sensor fault, a dropped power line, or a restart of the Arduino after it hung or while it was allowed to move. Standing Nova up again is not enough.
+After any of these, the wheels and servos get no power until someone presses the small go button on Nova's back: a tip or being picked up, a stuck wheel, a sensor fault, a dropped power line, or a restart of the Arduino after it hung or while it was allowed to move. Standing Nova up again is not enough.
 
-- **Count to ten before switching on again.** The Arduino keeps the reason in memory that can outlast a short gap, and then it stays stopped. That is on purpose: a brief dip in the power restarts the Arduino, but does not clear a stop. A dip deep enough to wipe that memory counts as switching off and on.
-- A restart of the Pi or of its program does not clear a stop, and neither does the Arduino's reset button.
-- **This also cuts off the base station.** The Pi is inside Nova and loses its power without being shut down, so the game stops, and comes back about a minute after Nova is on again. MyVerse saves in a way that survives this, but a cut can still damage a memory card. If you can, shut it down first with `sudo poweroff` and wait until its light stops. The wheels stay off meanwhile.
+- The button works only while Nova stands on the floor and every sensor answers. A press at any other time does nothing, so press again.
+- It has to be let go first and then pressed. A jammed or held button does nothing.
+- After a press the head, ears and tail may move at once if moving is allowed. The wheels wait until an arrow that is still held has been let go. Following has to be switched on again.
+- After `X power` the sketch can see only after the press whether the line is back. If it is not, Nova stops again about half a second later.
+- Before anyone touches a stuck wheel, switch Nova off with the power button.
+
+**Switching off and on also clears a stop.** It is needed if a sensor lost its own power, as sensors are set up only at the start. Count to ten before switching on again: the Arduino keeps the reason in memory that can outlast a short gap. For the same reason a brief dip in the power, a restart of the Pi's program or the Arduino's reset button does not clear a stop. A dip deep enough to wipe that memory does.
+
+It also cuts off the Pi inside Nova without shutting it down. The game stops, and comes back about a minute after Nova is on again. MyVerse saves in a way that survives this, but a cut can still damage a memory card. If you can, run `sudo poweroff` first and wait until the Pi's light stops.
 
 ## Where things sit
 
@@ -205,7 +214,7 @@ WantedBy=multi-user.target
 
 ## Bench test, in this order
 
-Keep the wheels off the table, on a block, until step 11. "Off and on" means the power off for ten seconds, then on again. While only the Nano's USB lead powers it, pull that out for ten seconds instead.
+Keep the wheels off the table, on a block, until step 11. "Press go" means the go button on the back, not the power button.
 
 Everything that moves stops half a second after the last `E 1`, which is too fast to type. On Linux or a Mac, this sends lines five times a second and shows the answers. Change the first line to your port, and what is between the quotes to what a step asks for. Ctrl-C stops it.
 
@@ -216,21 +225,22 @@ stty -F $P 9600 raw -echo -hupcl      # on a Mac: stty -f
 ```
 
 1. Nano only, on a computer's USB, power bank off. Open a serial monitor at 9600 baud. It prints `R`, then about a second later `X fault`, because no sensor is connected.
-2. Connect the seven distance sensors, the tilt sensor and the servo board's VCC, SDA and SCL. Hold the tray level, with all four stair sensors 14 mm above a table they can see. Switch off and on: `X fault` should not come back. If it does, one sensor or the servo board is not answering.
-3. Turn the tray over for a second: `X tilt`. Put it back: `X tilt` keeps coming every 2 seconds. Switch off and on: it stays quiet. If it says `X tilt` when level, the tilt sensor is upside down.
-4. **Stair sensors, one at a time.** Slide each corner past the table's edge: `X stair` each time. Try the darkest and the shiniest floor you have: a floor it cannot see also counts as an edge, which is safe but stops Nova. Do this above a shiny floor too: a shiny surface 60 cm or more below can fool these sensors into seeing a near floor. If a corner past the edge does not say `X stair` every time, do not drive. Tipping the tray here also gives `X tilt`: switch off and on, and go on. Then slide the tray about on the flat table: `X stair` should never come. If it does, check the 14 mm first, then raise `DROP_MM` in `nova.ino` a little, never above 60, and test the edges again.
+2. Connect the seven distance sensors, the tilt sensor, the go button with its two resistors, and the servo board's VCC, SDA and SCL. Hold the tray level, with all four stair sensors 14 mm above a table they can see. Pull the USB lead out for ten seconds and plug it in again: `X fault` should not come back. If it does, one sensor or the servo board is not answering.
+3. Turn the tray over for a second: `X tilt`. Put it back: `X tilt` keeps coming every 2 seconds. Press go: `X ok` about 2 seconds later. If it says `X tilt` when level, the tilt sensor is upside down. The Nano's own light should come on while the button is down and go out when it is up.
+4. **Stair sensors, one at a time.** Slide each corner past the table's edge: `X stair` each time. Try the darkest and the shiniest floor you have: a floor it cannot see also counts as an edge, which is safe but stops Nova. Do this above a shiny floor too: a shiny surface 60 cm or more below can fool these sensors into seeing a near floor. If a corner past the edge does not say `X stair` every time, do not drive. Tipping the tray here also gives `X tilt`: press go and carry on. Then slide the tray about on the flat table: `X stair` should never come. If it does, check the 14 mm first, then raise `DROP_MM` in `nova.ino` a little, never above 60, and test the edges again.
 5. Leave the motors' fuse out and the servos' branch unplugged, and switch the power bank on. Send `M love`; the eyes turn pink. Then measure the power line (A3) while sending `E 1` with the loop above: above 3 V. Stop the loop: under 0.5 V within a second. Lean the tilt ball switch over: under 0.5 V at once, and after a moment `X power`. If the line never comes up, check which way the diodes face.
 6. Switch off, fit the fuse and connect the servos' branch, switch on. Plug one servo into channel 0 (head turn), with nothing fitted to it. `M happy` moves that channel; it holds the nod on channel 1 still. Send `M happy` once, then keep sending `E 1` with the loop above. It should move gently, then go limp within a second when you stop. After 20 seconds of only `E 1` it should go limp by itself, until the next `M`.
 7. Fit the ears, tail and head at 90 degrees. Servos differ in how far they turn, so check that nothing touches the body and tighten `LOW_LIMIT` and `HIGH_LIMIT` in `nova.ino` if it does. If the ears go down when Nova is curious, or the head nods the wrong way, change the sign in `move()`.
 8. Wheels, still in the air but with the stair sensors seeing a surface. Keep sending `E 1` and `W 30 30` with the loop above **all the way through**, because Nova only reports these while it is trying to move. Both wheels should turn forward; if one does not, swap that motor's two wires. Check `W 30 0` turns the left one. Stop sending: they stop within a second. Send `W 30 30` again and put your hand 20 cm in front: they stop, and it prints `X near`. Now put your hand 20 cm behind instead: they keep turning. Swap to `W -30 -30`: your hand behind stops them with `X near`, and a hand in front does not. With nothing behind and `M love` wagging the tail, `X near` should not come; if it does, the rear sensor can see the tail or the floor.
 9. **The safety tests.** Stand Nova on a box with both wheels off the ground, and nobody's hair, sleeves or fingers near them. Connect the Pi as in step 10 and drive with the app, wagging, each time. Do each one three times. If one fails even once, do not go on, and do not let a child use it.
-   1. **Pull the I2C data wire** off Nano A4. The wheels must stop within one second, and `X fault` comes. Plug it back in: nothing may move until Nova has been switched off and on.
+   1. **Pull the I2C data wire** off Nano A4. The wheels must stop within one second, and `X fault` comes. Plug it back in: nothing may move until you press go.
    2. **Pull the Pi's USB lead** out of the Nano. The wheels must stop within one second. That also takes the Nano's power away, so test the Pi's heartbeat by itself too: drive, and freeze the program on the Pi with `sudo systemctl kill -s STOP myverse` (`-s CONT` wakes it). The wheels must stop within one second.
-   3. **Hold the Nano's reset button down.** The wheels must stop within one second, and the head, ears and tail go limp, for as long as it is held. Let go: `X restart`, and nothing moves until off and on. Here no program is running at all.
+   3. **Hold the Nano's reset button down.** The wheels must stop within one second, and the head, ears and tail go limp, for as long as it is held. Let go: `X restart`, and nothing moves until you press go. Here no program is running at all.
    4. **Pull the wire off A2.** The same must happen, with `X power`.
-   5. **Tip it and stand it back up.** Lean it past halfway onto its side. The wheels stop, and the head, ears and tail go limp at once. Stand it up again and wait half a minute, still holding an arrow: nothing may move until Nova has been switched off and on.
+   5. **Tip it and stand it back up.** Lean it past halfway onto its side. The wheels stop, and the head, ears and tail go limp at once. Stand it up again and wait half a minute, still holding an arrow: nothing may move until you press go. Pressing it while Nova is tipped must do nothing. Keep holding the arrow while you press: the wheels must wait until it is let go and pressed again.
    6. **Switch on with one stair sensor unplugged.** The wheels must not turn at all.
-   7. **Hold a wheel.** With gloves on, hold a tyre still at `W 60 60`, sent with the loop above. Both wheels must lose power in under a second and `X stall` comes. Let go: nothing may move until off and on. Do it for each wheel, forwards and backwards, and again at `W 25 -25`, the speed of a turn on the spot. If it does not stop, lower `STUCK` (or `STUCK_LOW` for the slow turn) in `nova.ino` and start this test again. If `X stall` comes by itself while driving on the floor in step 11, raise it a little and repeat this test.
+   7. **Hold a wheel.** With gloves on, hold a tyre still at `W 60 60`, sent with the loop above. Both wheels must lose power in under a second and `X stall` comes. Let go: nothing may move until you press go. Do it for each wheel, forwards and backwards, and again at `W 25 -25`, the speed of a turn on the spot. If it does not stop, lower `STUCK` (or `STUCK_LOW` for the slow turn) in `nova.ino` and start this test again. If `X stall` comes by itself while driving on the floor in step 11, raise it a little and repeat this test.
+   8. **Hold the go button.** Hold it down first, then tip Nova over, stand it up and keep holding for ten seconds: nothing may move. Let go and press again: now the stop is over. Then pull the button's wire off, leaving the 10 kΩ on D13, and repeat the tip: nothing may move, however long you wait. Do this with the motors running nearby too, as noise must never look like a press.
 
    To see the heartbeat circuit catch a frozen program, add `if (millis() > 20000) { wdt_disable(); for (;;); }` as the first line of `loop()` for one test, and drive. After 20 seconds the wheels must stop within a second. Without the `wdt_disable();` it tests the watchdog: `R` and `X restart` must come too. If the Nano instead goes dead or its light keeps blinking fast, it has the old bootloader. Take the line out again afterwards.
 10. Connect the Pi, with the body still open and the wheels still in the air. In the companion app, choose a grown-up PIN, tick "Robot may move its head, ears and tail" and "Robot may drive around", and check each arrow turns the wheels the right way, and that letting go stops them.
@@ -256,12 +266,12 @@ stty -F $P 9600 raw -echo -hupcl      # on a Mac: stty -f
 | `X stair` | Stopped at an edge |
 | `X near` | Something is in the way, ahead when going forward or behind when going back |
 | `X link` | The heartbeat stopped while the wheels were turning |
-| `X tilt` | Tipped over or picked up. Needs off and on |
-| `X stall` | A wheel is stuck. Needs off and on |
-| `X fault` | A sensor or its wires gave an error. Needs off and on |
-| `X restart` | The Arduino restarted after it hung, or while it was allowed to move. Needs off and on |
-| `X power` | The power line is down though the heartbeat beats: the tilt switch is open, or a wire is off. Needs off and on |
-| `X ok` | All well again for 2 seconds. Never after those that need the power switched off and on: there a new `R` is the sign |
+| `X tilt` | Tipped over or picked up. Needs the go button |
+| `X stall` | A wheel is stuck. Needs the go button |
+| `X fault` | A sensor or its wires gave an error. Needs the go button |
+| `X restart` | The Arduino restarted after it hung, or while it was allowed to move. Needs the go button |
+| `X power` | The power line is down though the heartbeat beats: the tilt switch is open, or a wire is off. Needs the go button |
+| `X ok` | All well again for 2 seconds. After those that need the go button, only once it was pressed |
 
 An `X` line is repeated every 2 seconds while its cause lasts. The Pi also understands `T head`, for a body with a touch pad. This one has none.
 
@@ -271,7 +281,7 @@ The companion app has a "Drive Nova" pad and a "Follow me" button. The pad stays
 
 - The robot moves only while an arrow is held. The app repeats `{t:'drive', x, y}` five times a second; the Pi turns each into a `W` line, never above 60, and never more than 25 either side of the middle speed, so it does not spin fast. The Arduino has its own, slightly higher, limit on turning and changes speed gradually.
 - Besides the sensors, three things stop the wheels by themselves: the Pi after half a second without a drive message, the Arduino after half a second without a `W` line, and the Arduino whenever "may move" (`E 1`) is off or half a second old.
-- When Nova stops itself, the Pi sends `{t:'roam', stop: 'stair'}` (or another reason, or `null`). The companion shows the reason under the pad and Nova says it, at most once every 15 seconds for the same reason. With driving off, it does so only for stops that need the power switched off and on, as those also keep the head, ears and tail still.
+- When Nova stops itself, the Pi sends `{t:'roam', stop: 'stair'}` (or another reason, or `null`). The companion shows the reason under the pad and Nova says it, at most once every 15 seconds for the same reason. With driving off, it does so only for stops that need the go button, as those also keep the head, ears and tail still.
 - Following uses a wrist tag and no camera. The Pi's `body.seen(bearing, metres)` steers toward the tag, stops about an arm's length away, and stops half a second after the last tag reading was measured. It then says it cannot find the tag, and waits. The Arduino never sees the tag itself: each reading gives one `W` line, which also runs out after half a second. An edge, a tilt, a stuck wheel, a sensor fault, a dropped power line, a restart or a lost heartbeat ends following until someone presses "Follow me" again. Something in the way only makes it wait.
 - **Following does not work yet.** It needs a wrist-tag reader that is not written, which has to work out the bearing from the two radios. They sit 70 mm apart, and radio distances are often wrong by about that much or more, so test on the bench whether they can tell left from right at all. Until one is passed to `createBody({ tag })`, the button stays hidden and the app says following is not set up.
 

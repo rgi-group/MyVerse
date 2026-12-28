@@ -8,8 +8,8 @@
 // A heartbeat on pin A2 also keeps the motor driver and the servo power switched on, through a small pump and
 // a tilt switch. When it stops for any reason, both lose their enable signal without help from this sketch.
 //
-// After a tip, a stuck wheel, a sensor fault or a restart like that, wheels and servos stay off until Nova is
-// switched off and on again with its power button. Putting Nova back on the floor is not enough.
+// After a tip, a stuck wheel, a sensor fault or a restart like that, wheels and servos stay off until
+// someone presses the small go button on Nova's back. Putting Nova back on the floor is not enough.
 //
 // The servos hang off a PCA9685 because the LED library switches interrupts off
 // while it draws, which makes servos driven by the Arduino itself twitch.
@@ -27,7 +27,12 @@ const uint8_t BRIGHTNESS = 60;             // of 255: gentle on eyes, and keeps 
 const unsigned long PERMIT_MS = 500;       // each "E 1" allows movement for this long. The Pi sends one every 150 ms
 const unsigned long SETTLE_MS = 1000;      // after a start the sensors get this long to begin. Nothing moves until they have
 const unsigned long BRAKE_MS = 300;        // wheels that may not turn are braked this long, then get no power at all
+// The go button, between 5 V and this pin: high when pressed. Only ever an input, with no pull-up: the bootloader blinks
+// the board's own light on this pin before the sketch starts. The 10 k resistor to ground makes "nothing there" low.
+const uint8_t PIN_GO = 13;
+const uint8_t GO_UP = 5, GO_DOWN = 3;      // rounds it must be let go, then pressed: 0.1 s and 0.06 s
 const uint8_t PULSE_MS = 10;               // half of a 20 ms round, so A2 is a 50 Hz square wave: 100 changes a second
+const uint8_t PULSE_LEAST = 5;             // the shortest useful pulse: about 3 times what 330 ohm and the capacitors need
 const unsigned long LINE_MS = 500;         // the line gets this long to come up once the heartbeat starts
 const uint8_t LINE_TICKS = 5;              // low for 0.1 s is down. Shorter gaps are the ball in the tilt switch rattling
 const uint8_t HUNG = 150;                  // about 0.15 s with no finished round of loop(): it hung. The watchdog waits 0.25 s
@@ -64,12 +69,12 @@ const char *const NAMES[MOODS] = {"happy", "curious", "wow", "love", "think", "s
 const uint8_t EYES[MOODS][3] = {{255, 170, 40}, {60, 200, 190}, {255, 230, 120}, {255, 70, 90}, {90, 140, 255}, {40, 25, 10}};
 
 // Why the wheels were stopped. When several are true, the later one is reported.
-// From RESTART on, they last until the power is switched off and on.
+// From RESTART on, they last until the go button is pressed.
 enum Stop { NONE, NEAR, LINK, STAIR, RESTART, POWER, FAULT, STALL, TILTED, STOP_KINDS };
 const char *const STOPS[STOP_KINDS] = {"ok", "near", "link", "stair", "restart", "power", "fault", "stall", "tilt"};
 
 // This memory is not cleared at start-up, so it outlives a restart and a short dip in the power, but not
-// a real loss of power. That is what makes switching off and on the one way to clear a stop.
+// a real loss of power: switching off and on clears a stop too.
 // The bootloader hides why the board restarted, so what loop() was doing is kept here instead.
 struct Kept { uint16_t mark; uint8_t stop, check, live; volatile uint8_t late; };
 Kept kept __attribute__((section(".noinit")));
@@ -101,7 +106,8 @@ uint16_t range[RANGERS];
 unsigned long heard[RANGERS], levelled = 0;
 uint8_t drop[RANGERS], tipped = 0;
 unsigned long started = 0;
-Stop latched = NONE;                       // nothing in this sketch ever clears it
+Stop latched = NONE;                       // only release() clears it
+bool hold = false;                         // just released: the wheels wait until the old command has ended
 bool trouble = false;                      // something on the sensor wires failed in this round
 bool alive = false, owed = false;          // the heartbeat may beat, and its pulse is still high
 uint8_t low = LINE_TICKS;                  // rounds in a row in which the line was low
@@ -180,7 +186,7 @@ void wakeRanger(uint8_t i) {
   put(at, 0x87, 0x40);
 }
 
-// Holds everything still until the power is switched off and on. Kept through a restart.
+// Holds everything still until the go button is pressed. Kept through a restart.
 void latch(Stop why) {
   if (why > latched) latched = why;
   kept.stop = latched;
@@ -230,6 +236,21 @@ void look(unsigned long t) {
 bool blind(unsigned long t) {
   for (uint8_t i = 0; i < RANGERS; i++) if (!heard[i] || t - heard[i] > FRESH_MS) return true;
   return !levelled || t - levelled > FRESH_MS;
+}
+
+// A stop ends only with a fresh press: let go first, then pressed, so a jammed or shorted button does nothing.
+// It works only while Nova stands on the floor and every sensor answers. A press at any other time is lost.
+// Whether the power line is up can only be seen once the heartbeat beats again: if it is not, Nova stops again.
+void release(unsigned long t) {
+  static uint8_t up = 0, down = 0;
+  if (latched == NONE) { up = down = 0; return; }
+  if (digitalRead(PIN_GO) == LOW) { down = 0; if (up < GO_UP) up++; return; }
+  if (up < GO_UP || ++down < GO_DOWN) return;
+  up = down = 0;
+  if (tipped || trouble || blind(t)) return;
+  latched = NONE;
+  latch(NONE);                             // also in the memory that outlives a restart
+  hold = true;
 }
 
 // --- Wheels ---
@@ -306,7 +327,8 @@ Stop roll(unsigned long t) {
   const bool may = alive && low < LINE_TICKS;
   const bool cut = enabled && !heardPi && (now_l || now_r); // the Pi went quiet while driving
   int l = 0, r = 0;
-  if (may && t - rolled < WHEEL_MS) { l = want_l; r = want_r; }
+  if (t - rolled >= WHEEL_MS) hold = false;
+  else if (may && !hold) { l = want_l; r = want_r; }
 
   const int mid = (l + r) / 2, half = constrain((l - r) / 2, -TURN_TOP / 2, TURN_TOP / 2);
   const uint16_t ahead = min(range[AHEAD_L], range[AHEAD_R]);
@@ -367,6 +389,7 @@ void command(char *s) {
     long l = strtol(s + 2, &end, 10), r = strtol(end, NULL, 10);
     want_l = constrain(l, -100, 100); want_r = constrain(r, -100, 100);
     rolled = millis();
+    if (!want_l && !want_r) hold = false;
   }
   else if (s[0] == 'E' && s[1] == ' ') {
     enabled = !strcmp(s + 2, "1");         // anything else, also half a line, means off
@@ -443,6 +466,7 @@ void setup() {
   digitalWrite(PIN_BEAT, LOW);
   pinMode(PIN_BEAT, OUTPUT);
   pinMode(PIN_LINE, INPUT);
+  pinMode(PIN_GO, INPUT);
   remember();
   analogReference(INTERNAL);               // 1.1 V, because the current readings are small
   for (uint8_t i = 0; i < RANGERS; i++) { pinMode(PIN_WAKE[i], OUTPUT); digitalWrite(PIN_WAKE[i], LOW); }
@@ -470,13 +494,15 @@ void loop() {
   readSerial();
   unsigned long t = millis();
   // The pulse is timed from when the pin rose, not from the start of the round, so a slow round cannot cut it short.
-  // A new round ends it in any case, so the pin is low while the round works and each round gives one clear rise.
-  bool turn = t - tick >= 20;
+  // A new round ends it, so the pin is low while the round works and each round gives one clear rise. When rounds take
+  // over 20 ms the next one is already due, so it waits until the pulse was long enough to fill the pump.
+  const bool turn = t - tick >= 20 && (!owed || t - rose >= PULSE_LEAST);
   if (owed && (turn || t - rose >= PULSE_MS)) { digitalWrite(PIN_BEAT, LOW); owed = false; }
   if (!turn) return;
   tick = t;
   look(t);
   feelWheels(t);
+  release(t);
   report(roll(t));
   move(t);
   static uint8_t frame = 0;
