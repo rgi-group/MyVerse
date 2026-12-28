@@ -130,7 +130,8 @@ export class Universe {
       case 'unbuild': {
         const w = this.stored(msg.world)
         const i = w ? w.blocks.findIndex((b) => b.x === msg.x && b.y === msg.y && b.z === msg.z) : -1
-        if (i < 0) return []
+        // Another block may have taken its place, unseen by the player. Older pages do not say which kind they mean.
+        if (i < 0 || (msg.kind !== undefined && msg.kind !== w.blocks[i].kind)) return []
         w.blocks.splice(i, 1)
         out.push({ t: 'world', id: msg.world, world: w })
         break

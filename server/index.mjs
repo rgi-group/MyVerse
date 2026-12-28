@@ -2,7 +2,7 @@
 // serves the game and the companion app, holds the shared universe, and drives the body.
 import http from 'node:http'
 import net from 'node:net'
-import { readFile, writeFile, rename, mkdir, stat, link, copyFile } from 'node:fs/promises'
+import { readFile, writeFile, rename, mkdir, stat, link, copyFile, open } from 'node:fs/promises'
 import { gzip } from 'node:zlib'
 import { promisify } from 'node:util'
 import path from 'node:path'
@@ -25,6 +25,16 @@ const own = os.hostname().toLowerCase().split('.')[0]
 const NAMES = new Set(['localhost', os.hostname().toLowerCase(), ...['', '.local', '.lan', '.home', '.home.arpa', '.internal'].map((s) => own + s), process.env.MYVERSE_HOST?.toLowerCase()])
 const isOurs = (name) => net.isIP(name.replace(/^\[|\]$/g, '')) > 0 || NAMES.has(name)
 
+// Has the disk write down what it was given, or a power cut could still lose it.
+async function sync(target, flags) {
+  const f = await open(target, flags)
+  try { await f.sync() } finally { await f.close() }
+}
+// A new name in a folder has to reach the disk too. Some systems cannot do that for a folder, and that is
+// no failed save. Any other error is.
+const REFUSED = new Set(['EINVAL', 'EPERM', 'EACCES', 'EISDIR', 'EBADF', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'])
+const syncFolder = (file) => sync(path.dirname(file), 'r').catch((e) => { if (!REFUSED.has(e.code)) throw e })
+
 export async function startServer({ port = 8080, dist = path.join(root, 'dist'), file = path.join(root, 'data', 'universe.json'), serial, Serial, speech = false, log = console.log } = {}) {
   await mkdir(path.dirname(file), { recursive: true })
   let saved = null, damaged = false
@@ -41,7 +51,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       damaged = true
     }
   }
-  const universe = new Universe(saved)
+  const universe = new Universe(saved), aside = `${file}.damaged-${Date.now()}`
 
   // save() resolves to whether everything so far is on disk.
   // A switch counts as on once a save made after it was last switched on has reached the disk.
@@ -56,15 +66,17 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     const json = JSON.stringify(universe.state), settings = structuredClone(universe.state.settings), at = tick
     writing = writing.then(async () => {
       await writeFile(`${file}.tmp`, json)
+      await sync(`${file}.tmp`, 'r+') // first the contents, then the name
       // A damaged save is kept under another name, never lost. It stays in place until this very moment,
       // so if its replacement cannot be written, the next start finds it damaged again and keeps things off.
       if (damaged) {
-        const aside = `${file}.damaged-${Date.now()}`
-        await link(file, aside).catch(() => copyFile(file, aside)) // some disks have no links
+        await link(file, aside).catch(async () => { await copyFile(file, aside); await sync(aside, 'r+') }) // some disks have no links
         damaged = false
+        await syncFolder(file)
         log('The damaged universe was set aside.')
       }
       await rename(`${file}.tmp`, file) // atomic, so pulling the plug cannot leave half a file
+      await syncFolder(file)
       onDisk = settings
       savedAt = at
       body?.settings(heard()) // a voice switched on may now be heard

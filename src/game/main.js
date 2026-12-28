@@ -14,7 +14,7 @@ import { solarPlanets, exoPlanets, imaginedPlanets, TYPE_LABEL } from '../shared
 import { GENES, INGREDIENTS, traits, fitness, evolve, breed, cycleBase, seedGenome, randomGenome } from '../shared/genome.js'
 import { nameChoices } from '../shared/names.js'
 import { connect } from '../shared/link.js'
-import { keep, settled, restarted, lost } from './kept.js'
+import { keep, settled, restarted, lost, dropped } from './kept.js'
 import { drawFace, speak } from '../shared/face.js'
 
 const $ = (id) => document.getElementById(id)
@@ -67,12 +67,13 @@ function freed(w) {
 const link = connect((m) => {
   if (m.t === 'state') {
     Object.assign(state, { names: m.names, worlds: m.worlds, settings: m.settings, nova: m.nova, run: m.run ?? m.resets })
-    restarted(state.run)
+    const aside = restarted(state.run)
     setSound(m.settings.sound !== false)
     showNova(m.nova, m.quiz ? `Do you remember? ${m.quiz.q}` : m.nova.facts ? `Welcome back, ${m.settings.nickname}! What shall we find out today?` : 'Hello! I am Nova, your robot scientist. Tap a star and let us find things out!')
     showQuiz(m.quiz)
     surface?.sync(world())
-    freed(world())
+    // A creature the lab had offered again stays with its own adventure, so the lab closes.
+    if (aside) { draft = release = null; setView('surface') } else freed(world())
     if (parents) parents = []
     if (view !== 'loading' && !galaxy.flying()) refresh()
   } else if (m.t === 'nova') {
@@ -264,7 +265,7 @@ function land() {
   })
 }
 $('back').onclick = () => {
-  if (view === 'cell') { lab = createLab(canvas); lab.show(draft.genome); setView('lab'); freed(world()) } else if (view === 'lab') { draft = null; setView('surface') } else if (view === 'surface') through('#0d0a14', () => { chosen = planet; system.focus(orbitOf(planet)); setView('system') }); else if (!busy) { chosen = here; setView('galaxy') }
+  if (view === 'cell') { lab = createLab(canvas); lab.show(draft.genome); setView('lab'); freed(world()) } else if (view === 'lab') { draft = null; dropped(); setView('surface') } else if (view === 'surface') through('#0d0a14', () => { chosen = planet; system.focus(orbitOf(planet)); setView('system') }); else if (!busy) { chosen = here; setView('galaxy') }
 }
 
 // ---- Cards ------------------------------------------------------------------------------
@@ -433,7 +434,7 @@ function drawLab() {
         })), bar)
       }),
       button('Shrink and look inside', 'teal', shrink),
-      button('Surprise me', '', () => setDraft(randomGenome())),
+      button('Surprise me', '', () => { dropped(); setDraft(randomGenome()) }),
     )
   }
   $('tools').scrollTop = scroll
@@ -527,7 +528,7 @@ canvas.addEventListener('pointerup', (e) => {
     if (p) choosePlanet(p)
   } else if (view === 'surface' && (tool === 'build' || tool === 'remove')) {
     const p = surface.target(...box, tool === 'remove')
-    if (p) link.send(tool === 'remove' ? { t: 'unbuild', world: planet.id, x: p.x, y: p.y, z: p.z } : { t: 'build', world: planet.id, kind: piece, ...p })
+    if (p) link.send(tool === 'remove' ? { t: 'unbuild', world: planet.id, x: p.x, y: p.y, z: p.z, kind: p.kind } : { t: 'build', world: planet.id, kind: piece, ...p })
   } else if (view === 'surface') surface.walkTo(...box)
 })
 canvas.addEventListener('pointermove', (e) => { if (view === 'surface' && tool === 'build' && e.pointerType === 'mouse') surface.hover(surface.target(e.clientX, e.clientY, innerWidth, innerHeight, false)) })

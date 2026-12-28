@@ -3,6 +3,7 @@
 const KEY = 'myverse-freed'
 const MOST = 8
 let kept = [], now // now: the adventure on screen
+const offered = new Set() // those the lab is showing. They stay kept, as a reload would lose them again.
 try { kept = [JSON.parse(sessionStorage.getItem(KEY)) ?? []].flat().map((k) => ({ ...k, run: k.run ?? k.resets })) } catch { /* nothing kept */ }
 
 function put(list) {
@@ -17,24 +18,37 @@ const lives = (worlds, k) => !!worlds[k.world]?.creatures.some((c) => c.genome =
 // An older base station does not say which adventure it is, so then they all count as belonging to it.
 const ours = (k) => now === undefined || k.run === undefined || k.run === now
 
-// run: the adventure it was set free in.
-export const keep = (world, { genome, mixed }, before, run) => put([...kept, { world, genome, mixed, before: [...before], run }].slice(-MOST))
-// Tells which adventure is on screen now.
+// The player threw away or replaced what the lab offered, so it is not kept any longer.
+export function dropped() {
+  if (offered.size) put(kept.filter((k) => !offered.has(k)))
+  offered.clear()
+}
+// run: the adventure it was set free in. If the lab had offered it, this takes the place of what was kept.
+export function keep(world, { genome, mixed }, before, run) {
+  dropped()
+  put([...kept, { world, genome, mixed, before: [...before], run }].slice(-MOST))
+}
+// Tells which adventure is on screen now. True when what the lab offered belongs to another one:
+// it waits with the others again, and the lab must let go of it.
 export function restarted(run) {
-  if (run === undefined) return
+  if (run === undefined) return false
   now = run
   // An older save only counts its start overs. A lower count is a lost start over, and the next one would get the same number.
-  if (kept.length) put(kept.map((k) => (k.run === undefined || (typeof k.run === 'number' && run < k.run) ? { ...k, run } : k)))
+  for (const k of kept) if (k.run === undefined || (typeof k.run === 'number' && run < k.run)) k.run = run
+  if (kept.length) put(kept)
+  const aside = [...offered].filter((k) => !ours(k))
+  for (const k of aside) offered.delete(k)
+  return aside.length > 0
 }
 // Everything in these worlds is saved, so a creature that is there is safe. run: the adventure that was saved.
 // It can be another than the one on screen, when another tab could not save its start over. Then nothing is sure yet.
 export function settled(worlds, run = now) {
   if (kept.length && run === now) put(kept.filter((k) => ours(k) && !lives(worlds, k)))
 }
-// The first lost creature, if there is one. Each is offered once, so the lab can also start something new.
+// The first lost creature that is not offered yet, if there is one. It stays kept until it is set free or dropped.
 export function lost(worlds) {
-  const k = kept.find((x) => ours(x) && !lives(worlds, x))
+  const k = kept.find((x) => ours(x) && !offered.has(x) && !lives(worlds, x))
   if (!k) return null
-  put(kept.filter((x) => x !== k))
+  offered.add(k)
   return { genome: k.genome, mixed: k.mixed }
 }

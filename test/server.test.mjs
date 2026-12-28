@@ -232,6 +232,76 @@ test('when a damaged save cannot be replaced, the next start still has nothing s
   assert.equal(await readFile(path.join(dir, aside[0]), 'utf8'), '{"version":1,')
 })
 
+// Tells in which order saves are synced and renamed. fail(name) may give the error code for syncing that file or folder.
+function watchDisk(t, fail = () => null) {
+  const { open, rename } = fs, log = []
+  const swap = (o, r) => { fs.open = o; fs.rename = r; syncBuiltinESMExports() }
+  swap(async (to, ...rest) => {
+    const f = await open(to, ...rest), name = path.basename(String(to)), real = f.sync.bind(f)
+    f.sync = async () => {
+      log.push(`sync ${name}`)
+      const code = fail(name)
+      if (code) throw Object.assign(new Error(code), { code })
+      return real()
+    }
+    return f
+  }, async (from, to) => { log.push('rename'); return rename(from, to) })
+  t.after(() => swap(open, rename))
+  return log
+}
+
+test('a save counts only once the file and then its new name are synced to the disk', async (t) => {
+  const log = watchDisk(t)
+  const { app, dir } = await boot(t)
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'state')
+  phone.send(JSON.stringify({ t: 'settings', nickname: 'Ada' }))
+  await phone.until((m) => m.t === 'settings')
+  assert.deepEqual(log, ['sync universe.json.tmp', 'rename', `sync ${path.basename(dir)}`])
+})
+
+test('a save whose file cannot be synced has failed, and the old one stays', async (t) => {
+  let bad = true
+  watchDisk(t, (name) => (bad && name.endsWith('.tmp') ? 'EIO' : null))
+  const { app, file } = await boot(t, '{"version":1,"names":{"old":"x"}}')
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'state')
+  phone.send(JSON.stringify({ t: 'reset' }))
+  assert.equal((await phone.until((m) => m.t === 'saved' && !m.ok)).erasing, true)
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).names, { old: 'x' })
+  phone.seen.length = 0
+  bad = false // tried again by itself
+  await phone.until((m) => m.t === 'saved' && m.ok && m.all && !m.erasing)
+})
+
+test('a folder that has no sync does not fail a save, a folder with a broken disk does', async (t) => {
+  for (const [code, ok] of [['EINVAL', true], ['EPERM', true], ['EIO', false]]) await t.test(code, async (t) => {
+    const log = watchDisk(t, (name) => (name.startsWith('myverse-') ? code : null))
+    const { app } = await boot(t)
+    const phone = connect(app.port)
+    await phone.until((m) => m.t === 'state')
+    await phone.until((m) => m.t === 'saved')
+    phone.seen.length = 0
+    phone.send(JSON.stringify({ t: 'settings', nickname: 'Ada' }))
+    assert.equal((await phone.until((m) => m.t === 'saved')).ok, ok)
+    assert.ok(log.some((l) => l.startsWith('sync myverse-')))
+  })
+})
+
+test('a damaged save is replaced only by one that is synced', async (t) => {
+  let bad = true
+  const log = watchDisk(t, (name) => (bad && name.endsWith('.tmp') ? 'EIO' : null))
+  const { app, dir, file } = await boot(t, '{"version":1,')
+  assert.equal(await readFile(file, 'utf8'), '{"version":1,')
+  bad = false
+  log.length = 0
+  app.universe.handle({ t: 'touch' })
+  await app.close()
+  const folder = `sync ${path.basename(dir)}`
+  assert.deepEqual(log, ['sync universe.json.tmp', folder, 'rename', folder]) // the damaged one's other name, then the new save
+  assert.equal((await readdir(dir)).filter((f) => f.includes('damaged')).length, 1)
+})
+
 test('a save that cannot be opened stops the start and is left alone', async (t) => {
   const real = fs.readFile
   const swap = (f) => { fs.readFile = f; syncBuiltinESMExports() }

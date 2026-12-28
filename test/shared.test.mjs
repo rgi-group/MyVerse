@@ -440,3 +440,48 @@ test('several creatures lost before they were saved are offered one at a time, w
   for (let i = 0; i < 20; i++) lab.keep('Mars', draft(String(i)), [], 0)
   assert.deepEqual(lab.lost({}), draft('12')) // only the last eight are kept
 })
+
+test('a creature the lab offers is kept until it is set free or dropped, so a reload offers it again', async (t) => {
+  const page = labs(t), draft = { genome: 'ACGT', mixed: false }, other = { genome: 'TTTT', mixed: true }
+  let lab = await page()
+  lab.restarted('a')
+  lab.keep('Mars', draft, [], 'a')
+  assert.deepEqual(lab.lost({}), draft)
+  assert.equal(lab.lost({}), null) // not twice at once
+  lab = await page()
+  lab.restarted('a')
+  assert.deepEqual(lab.lost({}), draft)
+  lab.keep('Mars', other, [], 'a') // changed in the lab and set free: only what was set free is kept now
+  lab = await page()
+  assert.deepEqual([lab.lost({}), lab.lost({})], [other, null])
+  lab.dropped()
+  assert.equal((await page()).lost({}), null)
+})
+
+test('a creature the lab offers goes back to waiting when the adventure changes', async (t) => {
+  const page = labs(t), draft = { genome: 'ACGT', mixed: false }, lab = await page()
+  assert.equal(lab.restarted('a'), false)
+  lab.keep('Mars', draft, [], 'a')
+  assert.deepEqual(lab.lost({}), draft)
+  assert.equal(lab.restarted('a'), false) // only a dropped connection
+  assert.equal(lab.restarted('b'), true) // the lab must let go of it
+  assert.equal(lab.lost({}), null)
+  lab.dropped() // what the lab shows now is something else
+  assert.equal(lab.restarted('a'), false)
+  assert.deepEqual(lab.lost({}), draft)
+})
+
+test('a removal does not take a block the player has not seen yet', () => {
+  const u = new Universe(), at = { world: 'w', x: 1, y: 0, z: 1 }
+  const kinds = () => u.world('w').blocks.map((b) => b.kind)
+  u.handle({ t: 'build', ...at, kind: 'red' })
+  u.handle({ t: 'unbuild', ...at, kind: 'red' })
+  u.handle({ t: 'build', ...at, kind: 'teal' }) // by another tab
+  assert.deepEqual(u.handle({ t: 'unbuild', ...at, kind: 'red' }), [])
+  assert.deepEqual(kinds(), ['teal'])
+  u.handle({ t: 'unbuild', ...at, kind: 'teal' })
+  assert.deepEqual(kinds(), [])
+  u.handle({ t: 'build', ...at, kind: 'teal' })
+  u.handle({ t: 'unbuild', ...at }) // an older page does not say
+  assert.deepEqual(kinds(), [])
+})
