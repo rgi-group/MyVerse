@@ -200,13 +200,14 @@ function starTags(s) {
   return tags
 }
 function fly(s) {
+  if (state.run === undefined) return // no adventure known yet: wait for it, so the visit can be counted in it
   chosen = null
   here = s
   $('card').hidden = true
   $('title').textContent = `Flying to ${starName(s)}`
   $('sub').textContent = distanceText(s)
   play('fly')
-  const run = state.run // a flight begun in one adventure, or before any is known, does not count in the next
+  const run = state.run // a flight begun in one adventure does not count in the next
   galaxy.flyTo(s.pos, s.view ?? 4, () => {
     chosen = s
     if (state.run === run) link.send({ t: 'event', kind: 'visitStar', name: starName(s), tags: s.tags ?? starTags(s) })
@@ -251,7 +252,7 @@ function choosePlanet(p) {
 }
 function land() {
   const p = chosen
-  if (busy) return
+  if (busy || state.run === undefined) return
   const run = state.run // as with a flight
   system.dive(orbitOf(p))
   through(`#${worldLook(p, planetPalette(p)).horizon.getHexString()}`, () => {
