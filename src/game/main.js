@@ -59,15 +59,15 @@ function showNova(n, say) {
 // on its own or, after a dropped connection, inside the whole state.
 function freed(w) {
   if (!(view === 'lab' && release && draft?.genome === release.genome && w.creatures.some((c) => c.genome === release.genome && !release.before.has(c.id)))) return false
-  keep(planet.id, draft, release.before, state.resets)
+  keep(planet.id, draft, release.before, state.run)
   draft = release = null
   setView('surface')
   return true
 }
 const link = connect((m) => {
   if (m.t === 'state') {
-    Object.assign(state, { names: m.names, worlds: m.worlds, settings: m.settings, nova: m.nova, resets: m.resets })
-    restarted(m.resets)
+    Object.assign(state, { names: m.names, worlds: m.worlds, settings: m.settings, nova: m.nova, run: m.run ?? m.resets })
+    restarted(state.run)
     setSound(m.settings.sound !== false)
     showNova(m.nova, m.quiz ? `Do you remember? ${m.quiz.q}` : m.nova.facts ? `Welcome back, ${m.settings.nickname}! What shall we find out today?` : 'Hello! I am Nova, your robot scientist. Tap a star and let us find things out!')
     showQuiz(m.quiz)
@@ -91,7 +91,7 @@ const link = connect((m) => {
   } else if (m.t === 'saved') {
     $('unerased').hidden = !m.erasing
     $('unsaved').hidden = m.ok || !!m.erasing
-    if (m.all) settled(state.worlds)
+    if (m.all) settled(state.worlds, m.run)
   } else if (m.t === 'named') {
     state.names[m.id] = m.name
     if (here?.id === m.id || chosen?.id === m.id) refresh()

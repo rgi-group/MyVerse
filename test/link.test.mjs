@@ -293,3 +293,23 @@ test('without a base station, a start over that could not be saved is told as su
     assert.equal(news().erasing, false)
   }
 })
+
+test('without a base station, a save says which adventure it holds, also when another tab could not save its start over', async (t) => {
+  const { disk } = browser()
+  const mine = [], heard = []
+  const game = connect((m) => mine.push(m)), companion = connect((m) => heard.push(m))
+  t.after(() => { game.stop(); companion.stop() })
+  const old = mine.find((m) => m.t === 'state').run
+  disk.full = true
+  companion.send({ t: 'reset' })
+  await soon()
+  const shown = mine.findLast((m) => m.t === 'state').run
+  assert.notEqual(shown, old)
+  disk.full = false
+  game.send(block(0)) // the game's own copy is still the old adventure
+  assert.equal(mine.findLast((m) => m.all).run, old)
+  companion.send({ t: 'reset' })
+  await soon()
+  game.send(block(1))
+  assert.equal(mine.findLast((m) => m.all).run, mine.findLast((m) => m.t === 'state').run)
+})

@@ -8,7 +8,7 @@ let settings = null, tapped = false, body = false, lost = false, quiz = null, ro
 
 drawFace($('face'))
 const link = connect((m) => {
-  if (m.t === 'state') { showNova(m.nova); showSettings(m.settings); showQuiz(m.quiz); showResets(m.resets) }
+  if (m.t === 'state') { showNova(m.nova); showSettings(m.settings); showResets(m.resets); showQuiz(m.quiz) } // the quiz last, so its question is there whatever was just said
   if (m.t === 'settings') showSettings(m.settings)
   // Quiet at once. The switch itself still shows what is saved.
   if (m.t === 'voice') { settings.voice = m.voice; if (!m.voice) speak('') }

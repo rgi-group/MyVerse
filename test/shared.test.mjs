@@ -393,6 +393,43 @@ test('a start over forgets the creatures from before it, also one found out late
   assert.equal(lab.lost({}), null)
 })
 
+test('each start over is its own adventure, also when the one before it was lost before it was saved', async (t) => {
+  const page = labs(t), u = new Universe(), draft = { genome: 'ACGT', mixed: false }
+  const disk = JSON.stringify(u.state) // from before adventures had names
+  const back = () => new Universe(JSON.parse(disk)) // a base station or a page that starts again
+  u.handle({ t: 'reset' })
+  const lab = await page()
+  lab.restarted(u.snapshot().run)
+  lab.keep('Mars', draft, [], u.snapshot().run)
+  assert.equal(new Universe(JSON.parse(JSON.stringify(u.state))).snapshot().run, u.snapshot().run) // a saved one stays the same
+  const again = back()
+  again.handle({ t: 'reset' })
+  assert.equal(again.snapshot().resets, u.snapshot().resets)
+  lab.restarted(again.snapshot().run)
+  assert.equal(lab.lost({}), null)
+})
+
+test('creatures from before a start over wait until it is saved, and come back with their adventure', async (t) => {
+  const page = labs(t), u = new Universe(), draft = { genome: 'ACGT', mixed: false }
+  const old = u.snapshot().run
+  u.handle({ t: 'reset' })
+  const next = u.snapshot().run
+  let lab = await page()
+  lab.restarted(old)
+  lab.keep('Mars', draft, [], old)
+  lab.restarted(next)
+  assert.equal(lab.lost({}), null)
+  lab.settled({}, old) // another tab could not save its start over, and this one saved the old adventure
+  lab = await page()
+  lab.restarted(old)
+  assert.deepEqual(lab.lost({}), draft)
+  lab.keep('Mars', draft, [], old)
+  lab.restarted(next)
+  lab.settled({}) // the start over is saved
+  lab.restarted(old)
+  assert.equal(lab.lost({}), null)
+})
+
 test('several creatures lost before they were saved are offered one at a time, without the saved ones', async (t) => {
   const page = labs(t), draft = (genome) => ({ genome, mixed: false })
   let lab = await page()

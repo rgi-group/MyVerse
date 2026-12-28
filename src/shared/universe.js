@@ -36,8 +36,11 @@ export class Universe {
   snapshot() {
     const { names, worlds, settings, brain, changed } = this.state
     // resets: how many times someone started over, so a page can tell that it happened.
-    return { t: 'state', names, worlds, settings, nova: novaView(brain), quiz: brain.quiz, resets: changed.reset ?? 0 }
+    // run: which adventure this is. Older saves have no name for it, so there the count is used.
+    return { t: 'state', names, worlds, settings, nova: novaView(brain), quiz: brain.quiz, resets: changed.reset ?? 0, run: this.run }
   }
+
+  get run() { return this.state.run ?? this.state.changed.reset ?? 0 }
 
   world(id) {
     return this.stored(id) ?? { creatures: [], blocks: [] }
@@ -148,6 +151,8 @@ export class Universe {
         const { changed } = this.state
         this.state = newState()
         this.state.changed = { ...changed, nickname: (changed.nickname ?? 0) + 1, reset: (changed.reset ?? 0) + 1 }
+        // The count comes round again when a start over is lost before it is saved, this name does not.
+        this.state.run = `${this.state.changed.reset}-${Math.random().toString(36).slice(2)}`
         Object.assign(this.state.settings, { voice: settings.voice, sound: settings.sound, motion: settings.motion, roam: settings.roam === true, playMinutes: settings.playMinutes })
         return [this.snapshot()]
       }

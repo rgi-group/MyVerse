@@ -107,7 +107,8 @@ export function connect(onMessage) {
     else if (!ok && msg.t === 'reset') out.unshift({ t: 'saved', ok, erasing })
     for (const m of out) { tabs?.postMessage(m); onMessage(m) }
     // all: everything told here is saved. Another tab may hold something this save does not, so it is not told.
-    if (ok) onMessage({ t: 'saved', ok, erasing, all: true })
+    // run: the adventure that was saved. Another tab's start over may be on screen here without being saved.
+    if (ok) onMessage({ t: 'saved', ok, erasing, all: true, run: local.run })
   }
 
   return {
