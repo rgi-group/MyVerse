@@ -34,6 +34,7 @@ const fmt = (v) => (v >= 1000 ? Math.round(v).toLocaleString('en') : Number(v.to
 
 const canvas = $('sky')
 const state = { names: {}, worlds: {}, settings: { voice: true }, body: false }
+let waiting = null // a flight or landing asked for before the adventure is known; it starts when it is
 let galaxy, view = 'loading', active = null, system = null, surface = null, lab = null, cell = null
 // tests: the experiments of this landing. riding: the ship is a rover just now.
 let tests = null, riding = false, rode = false, part = null
@@ -67,6 +68,7 @@ function freed(w) {
 const link = connect((m) => {
   if (m.t === 'state') {
     Object.assign(state, { names: m.names, worlds: m.worlds, settings: m.settings, nova: m.nova, run: m.run ?? m.resets })
+    if (waiting && state.run !== undefined) { const go = waiting; waiting = null; go() }
     const aside = restarted(state.run)
     setSound(m.settings.sound !== false)
     showNova(m.nova, m.quiz ? `Do you remember? ${m.quiz.q}` : m.nova.facts ? `Welcome back, ${m.settings.nickname}! What shall we find out today?` : 'Hello! I am Nova, your robot scientist. Tap a star and let us find things out!')
@@ -200,7 +202,11 @@ function starTags(s) {
   return tags
 }
 function fly(s) {
-  if (state.run === undefined) return // no adventure known yet: wait for it, so the visit can be counted in it
+  if (state.run === undefined) { // no adventure known yet: wait for it, so the visit can be counted in it
+    waiting = () => fly(s)
+    $('title').textContent = 'Getting ready…'
+    return
+  }
   chosen = null
   here = s
   $('card').hidden = true
@@ -252,7 +258,12 @@ function choosePlanet(p) {
 }
 function land() {
   const p = chosen
-  if (busy || state.run === undefined) return
+  if (busy) return
+  if (state.run === undefined) { // as with a flight
+    waiting = land
+    $('title').textContent = 'Getting ready…'
+    return
+  }
   const run = state.run // as with a flight
   system.dive(orbitOf(p))
   through(`#${worldLook(p, planetPalette(p)).horizon.getHexString()}`, () => {
