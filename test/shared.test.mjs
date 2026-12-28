@@ -485,3 +485,19 @@ test('a removal does not take a block the player has not seen yet', () => {
   u.handle({ t: 'unbuild', ...at }) // an older page does not say
   assert.deepEqual(kinds(), [])
 })
+
+test('what was meant for the adventure before a start over does not reach the new one', () => {
+  const at = { world: 'w', x: 1, y: 0, z: 1, kind: 'red' }, genome = randomGenome()
+  for (const saved of [undefined, { version: 1 }]) {
+    const u = new Universe(saved), { run } = u.snapshot()
+    assert.ok(u.handle({ t: 'build', ...at, run }).length) // also in a save without a name for its adventure
+    u.handle({ t: 'reset' })
+    assert.deepEqual(u.handle({ t: 'life', world: 'w', genome, run }), [])
+    assert.deepEqual(u.handle({ t: 'build', ...at, run }), [])
+    assert.ok(u.handle({ t: 'build', ...at }).length) // an older page does not say
+    assert.deepEqual(u.handle({ t: 'unbuild', ...at, run }), [])
+    assert.ok(u.handle({ t: 'life', world: 'w', genome, run: u.run }).length)
+    assert.ok(u.handle({ t: 'life', world: 'w', genome }).length)
+    assert.deepEqual([u.world('w').creatures.length, u.world('w').blocks.length], [2, 1])
+  }
+})

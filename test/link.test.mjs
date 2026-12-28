@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { connect } from '../src/shared/link.js'
 import { Universe } from '../src/shared/universe.js'
+import { randomGenome } from '../src/shared/genome.js'
 
 function browser() {
   const store = new Map(), disk = { full: false }
@@ -312,4 +313,47 @@ test('without a base station, a save says which adventure it holds, also when an
   await soon()
   game.send(block(1))
   assert.equal(mine.findLast((m) => m.all).run, mine.findLast((m) => m.t === 'state').run)
+})
+
+test('a tab keeps its own warning while its own changes wait, whatever another tab tells', async (t) => {
+  const { disk } = browser()
+  const a = [], b = []
+  const one = connect((m) => a.push(m)), two = connect((m) => b.push(m))
+  t.after(() => { one.stop(); two.stop() })
+  const news = (list) => list.findLast((m) => m.t === 'saved')
+  disk.full = true
+  one.send({ t: 'reset' })
+  two.send(block(0))
+  await soon()
+  assert.deepEqual([news(a).ok, news(a).erasing], [false, true])
+  assert.deepEqual([news(b).ok, news(b).erasing], [false, false])
+  disk.full = false
+  two.send(block(1))
+  await soon()
+  assert.equal(news(b).ok, true)
+  assert.deepEqual([news(a).ok, news(a).erasing], [false, true]) // its start over still waits
+  one.send(block(2))
+  assert.equal(news(a).ok, true)
+})
+
+test('without a base station, a creature for an adventure this tab does not have is not taken in, and the screen catches up', (t) => {
+  const { disk, saved } = browser()
+  const mine = []
+  const game = connect((m) => mine.push(m)), companion = connect(() => {})
+  t.after(() => { game.stop(); companion.stop() })
+  const old = mine.find((m) => m.t === 'state').run
+  const free = (run) => game.send({ t: 'life', world: 'sol:Mars', genome: randomGenome(), run })
+  companion.send({ t: 'reset' })
+  free(old) // before the news of the start over is here
+  assert.equal(saved().worlds['sol:Mars'], undefined)
+  const now = mine.findLast((m) => m.t === 'state').run
+  assert.equal(now, saved().run)
+  disk.full = true
+  game.send({ t: 'settings', voice: false })
+  game.send({ t: 'settings', voice: true })
+  free(old)
+  assert.equal(mine.findLast((m) => m.settings).settings.voice, false) // still not saved as on
+  disk.full = false
+  free(now)
+  assert.equal(saved().worlds['sol:Mars'].creatures.length, 1)
 })

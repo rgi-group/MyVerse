@@ -62,7 +62,7 @@ The base station sends the game compressed and keeps it in memory, and a browser
 ## Children's privacy
 
 - No accounts, adverts, tracking, camera or microphone. Nothing is sent to the internet by this code. (Some browsers use an online voice for speech; turn Nova's voice off in the companion if that matters.)
-- Names of stars and creatures come from generated lists. The one thing that can be typed is the explorer's nickname, in the companion's settings. The base station stores it and every device that opens the game at home can see it, so use a nickname, not a real name.
+- Names of stars and creatures come from generated lists. The one thing that can be typed is the explorer's nickname, in the companion's settings. The base station stores it and every device that opens the game at home can see it, so use a nickname, not a real name. Once a start over is saved, the base station also removes any damaged saves it had set aside, as they can hold the old nickname and progress.
 - Settings sit behind a small sum. That keeps young children out; it is not security. Anyone on the home Wi-Fi can open the game, so do not expose the server to the internet.
 
 Opening the universe to other families needs accounts, moderation and legal work first (COPPA in the US, similar laws elsewhere).

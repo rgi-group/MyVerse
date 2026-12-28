@@ -49,6 +49,8 @@ export class Universe {
   // Returns the messages to broadcast. Anything malformed is ignored and returns [].
   handle(msg, now = Date.now()) {
     if (!msg || typeof msg !== 'object') return []
+    // Meant for another adventure, from before a start over. Older pages do not say which they mean.
+    if (msg.run !== undefined && msg.run !== this.run) return []
     const { brain, settings } = this.state
     const out = []
     const feel = (event) => {

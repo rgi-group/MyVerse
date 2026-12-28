@@ -2,7 +2,7 @@
 // serves the game and the companion app, holds the shared universe, and drives the body.
 import http from 'node:http'
 import net from 'node:net'
-import { readFile, writeFile, rename, mkdir, stat, link, copyFile, open } from 'node:fs/promises'
+import { readFile, writeFile, rename, mkdir, stat, link, copyFile, open, readdir, unlink } from 'node:fs/promises'
 import { gzip } from 'node:zlib'
 import { promisify } from 'node:util'
 import path from 'node:path'
@@ -31,9 +31,24 @@ async function sync(target, flags) {
   try { await f.sync() } finally { await f.close() }
 }
 // A new name in a folder has to reach the disk too. Some systems cannot do that for a folder, and that is
-// no failed save. Any other error is.
-const REFUSED = new Set(['EINVAL', 'EPERM', 'EACCES', 'EISDIR', 'EBADF', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'])
-const syncFolder = (file) => sync(path.dirname(file), 'r').catch((e) => { if (!REFUSED.has(e.code)) throw e })
+// no failed save. Any other error is. Windows says it with a permission error, which elsewhere is a real one.
+const CANNOT = new Set(['EINVAL', 'EISDIR', 'EBADF', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'])
+const cannot = (code) => CANNOT.has(code) || (process.platform === 'win32' && (code === 'EPERM' || code === 'EACCES'))
+const syncFolder = (file) => sync(path.dirname(file), 'r').catch((e) => { if (!cannot(e.code)) throw e })
+
+// Removes the damaged saves that were set aside next to this save, and nothing else.
+// What goes wrong is only logged: the start over itself is already saved.
+async function sweep(file, log) {
+  const start = `${path.basename(file)}.damaged-`, folder = path.dirname(file)
+  try {
+    const copies = (await readdir(folder)).filter((f) => f.startsWith(start) && /^\d+$/.test(f.slice(start.length)))
+    if (!copies.length) return
+    const failed = (await Promise.allSettled(copies.map((f) => unlink(path.join(folder, f))))).find((r) => r.reason)
+    await syncFolder(file)
+    if (failed) throw failed.reason
+    log('Someone started over, so the damaged saves that were set aside are removed.')
+  } catch (e) { log(`Could not remove every damaged save that was set aside: ${e.message}`) }
+}
 
 export async function startServer({ port = 8080, dist = path.join(root, 'dist'), file = path.join(root, 'data', 'universe.json'), serial, Serial, speech = false, log = console.log } = {}) {
   await mkdir(path.dirname(file), { recursive: true })
@@ -56,8 +71,9 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   // save() resolves to whether everything so far is on disk.
   // A switch counts as on once a save made after it was last switched on has reached the disk.
   const SWITCHES = ['voice', 'motion', 'roam'], since = { voice: 0, motion: 0, roam: 0 }
-  // tick counts every change. savedAt is the last one on disk, resetAt the last start over.
-  let tick = 0, savedAt = 0, resetAt = 0
+  // tick counts every change. savedAt is the last one on disk, resetAt the last start over,
+  // sweptAt the last start over after which the damaged saves were removed.
+  let tick = 0, savedAt = 0, resetAt = 0, sweptAt = 0
   let body, dirty = false, writing = Promise.resolve(true), healthy = true, owed = null, resets = 0, newest = 0
   let onDisk = structuredClone(universe.state.settings)
   const save = () => {
@@ -80,6 +96,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       onDisk = settings
       savedAt = at
       body?.settings(heard()) // a voice switched on may now be heard
+      // A damaged save can still hold the old nickname and progress, so it goes once the start over is on disk.
+      if (resetAt > sweptAt && resetAt <= at) { sweptAt = resetAt; await sweep(file, log) }
       return true
     }).catch((e) => { dirty = true; log(`Could not save: ${e.message}`); return false })
       .then((ok) => {

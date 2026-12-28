@@ -9,6 +9,7 @@ import path from 'node:path'
 import { WebSocket } from 'ws'
 import { startServer } from '../server/index.mjs'
 import { createBody } from '../server/body.mjs'
+import { randomGenome } from '../src/shared/genome.js'
 
 async function boot(t, saved, options) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'myverse-'))
@@ -275,7 +276,11 @@ test('a save whose file cannot be synced has failed, and the old one stays', asy
 })
 
 test('a folder that has no sync does not fail a save, a folder with a broken disk does', async (t) => {
-  for (const [code, ok] of [['EINVAL', true], ['EPERM', true], ['EIO', false]]) await t.test(code, async (t) => {
+  const real = Object.getOwnPropertyDescriptor(process, 'platform')
+  t.after(() => Object.defineProperty(process, 'platform', real))
+  // Windows cannot sync a folder and says so with EPERM. Elsewhere that is a real refusal.
+  for (const [code, ok, platform] of [['EINVAL', true, 'linux'], ['EPERM', true, 'win32'], ['EPERM', false, 'linux'], ['EIO', false, 'linux']]) await t.test(`${code} on ${platform}`, async (t) => {
+    Object.defineProperty(process, 'platform', { ...real, value: platform })
     const log = watchDisk(t, (name) => (name.startsWith('myverse-') ? code : null))
     const { app } = await boot(t)
     const phone = connect(app.port)
@@ -286,6 +291,25 @@ test('a folder that has no sync does not fail a save, a folder with a broken dis
     assert.equal((await phone.until((m) => m.t === 'saved')).ok, ok)
     assert.ok(log.some((l) => l.startsWith('sync myverse-')))
   })
+})
+
+test('a folder that may not be opened fails the save, which is told and tried again', { skip: process.platform === 'win32' }, async (t) => {
+  const real = fs.open
+  const swap = (f) => { fs.open = f; syncBuiltinESMExports() }
+  t.after(() => swap(real))
+  const { app, dir } = await boot(t)
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'saved')
+  phone.seen.length = 0
+  swap(async (to, ...rest) => {
+    if (String(to) === dir) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+    return real(to, ...rest)
+  })
+  phone.send(JSON.stringify({ t: 'settings', nickname: 'Ada' }))
+  assert.equal((await phone.until((m) => m.t === 'saved')).ok, false)
+  phone.seen.length = 0
+  swap(real)
+  await phone.until((m) => m.t === 'saved' && m.ok && m.all)
 })
 
 test('a damaged save is replaced only by one that is synced', async (t) => {
@@ -670,4 +694,56 @@ test('a start over is told as not saved yet until it is, and is tried again', as
   await phone.until((m) => m.t === 'saved' && m.ok && !m.erasing)
   const { names, settings } = JSON.parse(await readFile(file, 'utf8'))
   assert.deepEqual([names, settings.nickname], [{}, 'Explorer'])
+})
+
+test('once a start over is saved, the damaged saves set aside are removed, and nothing else', async (t) => {
+  const lines = [], saves = holdSaves(t)
+  const booting = boot(t, '{"version":1,', { log: (l) => lines.push(l) })
+  await saves.pass()
+  const { app, dir, file } = await booting
+  const others = ['universe.json.damaged-notes', 'other.json.damaged-1', 'universe.json.bak']
+  for (const f of [...others, 'universe.json.damaged-1']) await fs.writeFile(path.join(dir, f), 'x')
+  const copies = async () => (await readdir(dir)).filter((f) => /^universe\.json\.damaged-\d+$/.test(f)).length
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'saved')
+  phone.seen.length = 0
+  phone.send(JSON.stringify({ t: 'reset' }))
+  await saves.fail()
+  await phone.until((m) => m.t === 'saved' && !m.ok)
+  assert.equal(await copies(), 2) // not saved yet, so they stay
+  await saves.pass()
+  await phone.until((m) => m.t === 'saved' && m.ok && !m.erasing)
+  assert.equal(await copies(), 0)
+  for (const f of others) assert.ok((await readdir(dir)).includes(f))
+  assert.equal(lines.filter((l) => l.includes('are removed')).length, 1)
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).version, 1)
+})
+
+test('a damaged save that cannot be removed does not fail the start over', async (t) => {
+  const lines = []
+  const { app, dir } = await boot(t, null, { log: (l) => lines.push(l) })
+  await mkdir(path.join(dir, 'universe.json.damaged-1')) // a folder cannot be removed as a file
+  await writeFile(path.join(dir, 'universe.json.damaged-2'), 'x')
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'saved')
+  phone.seen.length = 0
+  phone.send(JSON.stringify({ t: 'reset' }))
+  assert.equal((await phone.until((m) => m.t === 'saved' && !m.erasing)).ok, true)
+  assert.ok(!(await readdir(dir)).includes('universe.json.damaged-2'))
+  assert.equal(lines.filter((l) => l.startsWith('Could not remove')).length, 1)
+})
+
+test('a creature set free just after someone else started over does not land in the new adventure', async (t) => {
+  const { app } = await boot(t)
+  const game = connect(app.port), phone = connect(app.port)
+  const { run } = await game.until((m) => m.t === 'state')
+  await phone.until((m) => m.t === 'state')
+  phone.seen.length = 0
+  phone.send(JSON.stringify({ t: 'reset' }))
+  const next = (await phone.until((m) => m.t === 'state')).run
+  const free = (run) => game.send(JSON.stringify({ t: 'life', world: 'sol:Mars', genome: randomGenome(), run }))
+  free(run)
+  free(next)
+  await phone.until((m) => m.t === 'world')
+  assert.equal(app.universe.world('sol:Mars').creatures.length, 1)
 })

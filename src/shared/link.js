@@ -17,12 +17,15 @@ export function connect(onMessage) {
   const read = () => { try { return localStorage.getItem(KEY) } catch { return undefined } }
   const parse = (text) => { try { return text === null ? null : JSON.parse(text) } catch { return UNKNOWN } }
 
+  // Whether another tab could save says nothing about what still waits here, so then our own warning stays.
+  const hear = (m) => { if (m.t !== 'saved' || !unsaved.length) onMessage(m) }
+
   function goLocal() {
     if (local || everOnline) return
     seen = read()
     local = new Universe(parse(seen))
     // Other tabs (say, the companion) hear every change made here, and the reverse.
-    try { tabs = new BroadcastChannel(KEY); tabs.onmessage = (e) => onMessage(e.data) } catch { /* one tab only */ }
+    try { tabs = new BroadcastChannel(KEY); tabs.onmessage = (e) => hear(e.data) } catch { /* one tab only */ }
     onMessage({ t: 'link', online: false, local: true })
     onMessage(local.snapshot())
   }
@@ -83,7 +86,15 @@ export function connect(onMessage) {
     const before = { ...local.state.settings }
     // Copies, so the game never holds live references into the universe.
     const out = structuredClone([...news, ...local.handle(msg, now)])
-    if (!out.length && msg.t !== 'active') return
+    if (!out.length && msg.t !== 'active') {
+      // It was meant for another adventure than ours, so this screen is shown the one we have.
+      if (msg.run !== undefined && msg.run !== local.run) {
+        const m = structuredClone(local.snapshot())
+        for (const k of withheld) m.settings[k] = false
+        onMessage(m)
+      }
+      return
+    }
     const { settings } = local.state
     for (const k of SWITCHES) {
       if (!settings[k]) withheld.delete(k)
