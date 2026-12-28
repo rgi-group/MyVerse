@@ -4,8 +4,8 @@ export const STOPS = {
   stair: 'I stopped at an edge.',
   near: 'Something is in my way.',
   tilt: `I fell over or got picked up. Stand me on the floor and ${GO}`,
-  stall: `My wheel is stuck. Please ask a grown-up to check it for hair or string. Then ${GO}`,
-  fault: `One of my sensors is not working. Please ask a grown-up to help me. Then ${GO}`,
+  stall: `My wheel is stuck. Please ask a grown-up to switch me off and check it for hair or string. Then switch me on and ${GO}`,
+  fault: `One of my sensors is not working. Please ask a grown-up to help me. Then ${GO} If I still cannot move, switch me off and on, then press it again.`,
   power: `My wheels lost their power. Please ask a grown-up to help me. Then ${GO}`,
   start: 'I am awake! Press the small go button on my back when you are ready for me to move.',
   restart: `I got mixed up, so I stopped. Please ${GO}`, // started again by itself

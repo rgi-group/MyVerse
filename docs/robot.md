@@ -224,7 +224,7 @@ WantedBy=multi-user.target
 
 Keep the wheels off the table, on a block, until step 11. "Press go" means the go button on the back, not the power button.
 
-**In every step, press go after the Nano has started, or nothing moves.** Opening the serial port restarts it, so each start of the loop below needs a press too, and then the loop has to be paused for a second, as a command from before the press does not count: press Ctrl-C, wait a second, and start only the last line again. Servos also need a new `M` line after the press, from a second terminal: `echo 'M happy' > $P`.
+**In every step, press go after the Nano has started, or nothing moves.** Opening the serial port restarts it, so each start of the loop below needs a press too, and then the loop has to be paused for a second, as a command from before the press does not count: press Ctrl-C, wait a second, and start only the last line again. Servos also need a new `M` line after the press, from a second terminal, with your own port in place of this one: `echo 'M happy' > /dev/ttyUSB0`.
 
 Everything that moves stops half a second after the last `E 1`, which is too fast to type. On Linux or a Mac, this sends lines five times a second and shows the answers. Change the first line to your port, and what is between the quotes to what a step asks for. Ctrl-C stops the sending, and the port stays open.
 

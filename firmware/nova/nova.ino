@@ -234,6 +234,11 @@ bool blind(unsigned long t) {
   return !levelled || t - levelled > FRESH_MS;
 }
 
+// Standing on the floor with every sensor answering.
+bool sound(unsigned long t) {
+  return !(tipped || drop[FRONT_L] || drop[FRONT_R] || drop[BACK_L] || drop[BACK_R] || trouble || blind(t));
+}
+
 // A stop ends only with a fresh press: let go first, then pressed, so a jammed or shorted button does nothing.
 // It works only while Nova stands still on the floor and every sensor answers. A press at any other time is lost.
 // Whether the power line is up can only be seen once the heartbeat beats again: if it is not, Nova stops again.
@@ -243,14 +248,14 @@ void release(unsigned long t) {
   const bool down = digitalRead(PIN_GO) == HIGH;
   if (down != was) {
     // Judged as the press begins, as the finger itself may rock Nova.
-    ready = down && t - since >= GO_UP_MS && t - moved >= STILL_MS;
+    ready = down && t - since >= GO_UP_MS && t - moved >= STILL_MS && sound(t);
     was = down;
     since = t;
   }
   if (latched == NONE) ready = false;      // a press from before the stop does not count
   if (!ready || t - since < GO_DOWN_MS) return;
   ready = false;
-  if (tipped || drop[FRONT_L] || drop[FRONT_R] || drop[BACK_L] || drop[BACK_R] || trouble || blind(t)) return;
+  if (!sound(t)) return;                   // checked again as the press ends
   latched = NONE;
   hold = waiting = true;
   freed = t;
