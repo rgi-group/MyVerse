@@ -309,6 +309,10 @@ test('without a base station, a save says which adventure it holds, also when an
   disk.full = false
   game.send(block(0)) // the game's own copy is still the old adventure
   assert.equal(mine.findLast((m) => m.all).run, old)
+  assert.equal(mine.findLast((m) => m.t === 'saved').erasing, true) // the start over on screen is still not saved
+  game.send({ ...block(2), run: shown }) // meant for the adventure on screen, which is not the saved one
+  assert.equal(mine.findLast((m) => m.t === 'state').run, old) // so the screen goes back to what is saved
+  assert.equal(mine.findLast((m) => m.t === 'saved').erasing, false)
   companion.send({ t: 'reset' })
   await soon()
   game.send(block(1))

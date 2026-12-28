@@ -513,3 +513,13 @@ test('a start over meant for an earlier adventure does not erase the one after i
   assert.equal(u.snapshot().run, second)
   assert.equal(u.state.settings.nickname, 'Pip')
 })
+
+test('a gem or a scan meant for an earlier adventure is not counted in the one after it', () => {
+  const u = new Universe(null)
+  const first = u.snapshot().run
+  u.handle({ t: 'reset' })
+  assert.deepEqual(u.handle({ t: 'collect', world: 'sol:Mars', i: 0, run: first }), [])
+  assert.deepEqual(u.handle({ t: 'scan', world: 'sol:Mars', kinds: ['rock'], run: first }), [])
+  assert.deepEqual(u.snapshot().worlds, {})
+  assert.ok(u.handle({ t: 'collect', world: 'sol:Mars', i: 0, run: u.snapshot().run }).length)
+})

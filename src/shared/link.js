@@ -17,8 +17,13 @@ export function connect(onMessage) {
   const read = () => { try { return localStorage.getItem(KEY) } catch { return undefined } }
   const parse = (text) => { try { return text === null ? null : JSON.parse(text) } catch { return UNKNOWN } }
 
+  // shown: the adventure on this screen. It can be another tab's start over that is not saved yet.
+  let shown
+  const tell = (m) => { if (m.t === 'state') shown = m.run; onMessage(m) }
+  const ahead = () => shown !== undefined && shown !== local.run
+
   // Whether another tab could save says nothing about what still waits here, so then our own warning stays.
-  const hear = (m) => { if (m.t !== 'saved' || !unsaved.length) onMessage(m) }
+  const hear = (m) => { if (m.t !== 'saved' || !unsaved.length) tell(m) }
 
   function goLocal() {
     if (local || everOnline) return
@@ -26,8 +31,8 @@ export function connect(onMessage) {
     local = new Universe(parse(seen))
     // Other tabs (say, the companion) hear every change made here, and the reverse.
     try { tabs = new BroadcastChannel(KEY); tabs.onmessage = (e) => hear(e.data) } catch { /* one tab only */ }
-    onMessage({ t: 'link', online: false, local: true })
-    onMessage(local.snapshot())
+    tell({ t: 'link', online: false, local: true })
+    tell(local.snapshot())
   }
   function dial() {
     if (stopped) return
@@ -36,12 +41,12 @@ export function connect(onMessage) {
     ws.onopen = () => {
       if (local) return mine.close()
       everOnline = true
-      onMessage({ t: 'link', online: true, local: false })
+      tell({ t: 'link', online: true, local: false })
     }
-    ws.onmessage = (e) => { if (!local) onMessage(JSON.parse(e.data)) }
+    ws.onmessage = (e) => { if (!local) tell(JSON.parse(e.data)) }
     ws.onclose = () => {
       if (!everOnline) return goLocal()
-      onMessage({ t: 'link', online: false, local: false })
+      tell({ t: 'link', online: false, local: false })
       setTimeout(dial, 2000)
     }
   }
@@ -91,7 +96,8 @@ export function connect(onMessage) {
       if (msg.run !== undefined && msg.run !== local.run) {
         const m = structuredClone(local.snapshot())
         for (const k of withheld) m.settings[k] = false
-        onMessage(m)
+        tell(m)
+        tell({ t: 'saved', ok: !unsaved.length, erasing: unsaved.some(([u]) => u.t === 'reset') }) // and it is what is saved
       }
       return
     }
@@ -116,10 +122,11 @@ export function connect(onMessage) {
     const ok = !unsaved.length, erasing = unsaved.some(([m]) => m.t === 'reset')
     if (failing === ok) out.push({ t: 'saved', ok, erasing })
     else if (!ok && msg.t === 'reset') out.unshift({ t: 'saved', ok, erasing })
-    for (const m of out) { tabs?.postMessage(m); onMessage(m) }
+    // A save of the old adventure does not save the start over that this screen shows, so its warning stays.
+    for (const m of out) { tabs?.postMessage(m); tell(m.t === 'saved' && ahead() ? { ...m, erasing: true } : m) }
     // all: everything told here is saved. Another tab may hold something this save does not, so it is not told.
     // run: the adventure that was saved. Another tab's start over may be on screen here without being saved.
-    if (ok) onMessage({ t: 'saved', ok, erasing, all: true, run: local.run })
+    if (ok) tell({ t: 'saved', ok, erasing: erasing || ahead(), all: true, run: local.run })
   }
 
   return {

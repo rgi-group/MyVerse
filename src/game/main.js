@@ -116,6 +116,9 @@ const link = connect((m) => {
     showQuiz(quiz) // the question moves next to its answers
   }
 })
+// Everything done here is meant for the adventure on this screen, and for no other that began since.
+const post = link.send
+link.send = (m) => post({ run: state.run, ...m })
 $('face').onclick = () => link.send({ t: 'touch' })
 addEventListener('pointerdown', () => { touched = true; mood(moodSeed()) }, { once: true })
 // Looking around changes nothing, but it is still play time.
@@ -421,7 +424,7 @@ function drawLab() {
         button('Set it free', 'red', () => {
           if (release?.genome === draft.genome && Date.now() - release.at < 2000) return // a double tap
           release = { genome: draft.genome, before: new Set(world().creatures.map((c) => c.id)), at: Date.now() }
-          link.send({ t: 'life', world: planet.id, genome: draft.genome, parents: draft.mixed, run: state.run })
+          link.send({ t: 'life', world: planet.id, genome: draft.genome, parents: draft.mixed })
         })),
       el('h3', { textContent: 'Its DNA. Tap a letter to change it.' }),
       ...GENES.map((g, i) => {
@@ -528,7 +531,7 @@ canvas.addEventListener('pointerup', (e) => {
     if (p) choosePlanet(p)
   } else if (view === 'surface' && (tool === 'build' || tool === 'remove')) {
     const p = surface.target(...box, tool === 'remove')
-    if (p) link.send(tool === 'remove' ? { t: 'unbuild', world: planet.id, x: p.x, y: p.y, z: p.z, kind: p.kind, run: state.run } : { t: 'build', world: planet.id, kind: piece, ...p, run: state.run })
+    if (p) link.send(tool === 'remove' ? { t: 'unbuild', world: planet.id, x: p.x, y: p.y, z: p.z, kind: p.kind } : { t: 'build', world: planet.id, kind: piece, ...p })
   } else if (view === 'surface') surface.walkTo(...box)
 })
 canvas.addEventListener('pointermove', (e) => { if (view === 'surface' && tool === 'build' && e.pointerType === 'mouse') surface.hover(surface.target(e.clientX, e.clientY, innerWidth, innerHeight, false)) })
