@@ -8,7 +8,7 @@ const BEAT_MS = 150, TAG_MS = 500
 const WAITS = new Set([null, 'near', 'tag']) // following goes on by itself after these. Every other stop ends it
 
 export async function createBody({ path, speech, log, onTouch, onStatus, onEvent = () => {}, Serial, tag }) {
-  let port = null, ready = false, closed = false, retry = null, talking = null, talkTimer = null, motion = false, roam = false, following = false, halt = null, heard = null, reason = null
+  let port = null, ready = false, closed = false, retry = null, talking = null, talkTimer = null, motion = false, roam = false, following = false, halt = null, heard = null, reason = null, tagLost = false
   const SerialPort = Serial ?? (path ? (await import('serialport').catch(() => null))?.SerialPort : null)
   if (path && !SerialPort) log('The serialport package is not installed, so the robot body is off.')
 
@@ -38,6 +38,9 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
     onEvent(why)
   }
 
+  // What stopped Nova is over. A tag that went quiet meanwhile is still missing, so say that next.
+  const cleared = () => stopped(following && tagLost ? 'tag' : null)
+
   function open() {
     if (closed || !SerialPort) return
     let buffer = ''
@@ -57,9 +60,9 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
       const lines = buffer.split('\n')
       buffer = lines.pop()
       for (const line of lines.map((l) => l.trim())) {
-        if (line === 'R') { setReady(true); allow(); stopped(null) } // switched on again, so a fresh start
+        if (line === 'R') { setReady(true); allow(); cleared() } // switched on again, so a fresh start
         if (line.startsWith('T ')) onTouch(line.slice(2))
-        if (line === 'X ok') stopped(null)
+        if (line === 'X ok') cleared()
         else if (line.startsWith('X ') && Object.hasOwn(STOPS, line.slice(2))) stopped(line.slice(2))
       }
     })
@@ -88,6 +91,7 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
   function endFollow() {
     clearTimeout(heard)
     following = false
+    tagLost = false
     if (reason === 'tag') { reason = null; onEvent(null) }
   }
   function stop() {
@@ -98,7 +102,7 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
   // Following only ever acts on where the tag is now. With no newer reading in time, it stops and waits.
   function expectTag(age = 0) {
     clearTimeout(heard)
-    heard = setTimeout(() => { clearTimeout(halt); send('W 0 0'); if (reason === null) stopped('tag') }, TAG_MS - age)
+    heard = setTimeout(() => { clearTimeout(halt); send('W 0 0'); tagLost = true; if (reason === null) stopped('tag') }, TAG_MS - age)
   }
 
   function hush() {
@@ -150,6 +154,7 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
     seen(bearing, metres, age = 0) {
       if (!following || !(age >= 0 && age < TAG_MS)) return // too old to act on
       expectTag(age)
+      tagLost = false
       if (reason === 'tag') stopped(null)
       const turn = clamp(bearing / 60, 1), go = metres > 1.5 ? 0.8 : metres > 0.8 ? 0.4 : 0 // stay an arm's length away
       wheels(go + turn * 0.5, go - turn * 0.5)
