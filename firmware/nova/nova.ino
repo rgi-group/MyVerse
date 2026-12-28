@@ -105,6 +105,7 @@ Stop latched = NONE;                       // nothing in this sketch ever clears
 bool trouble = false;                      // something on the sensor wires failed in this round
 bool alive = false, owed = false;          // the heartbeat may beat, and its pulse is still high
 uint8_t low = LINE_TICKS;                  // rounds in a row in which the line was low
+unsigned long rose = 0;                    // when the heartbeat pin last went high
 unsigned long still = 0;                   // when the heartbeat last did not beat
 char line[24];
 uint8_t len = 0;
@@ -468,8 +469,11 @@ void setup() {
 void loop() {
   readSerial();
   unsigned long t = millis();
-  if (owed && t - tick >= PULSE_MS) { digitalWrite(PIN_BEAT, LOW); owed = false; }
-  if (t - tick < 20) return;
+  // The pulse is timed from when the pin rose, not from the start of the round, so a slow round cannot cut it short.
+  // A new round ends it in any case, so the pin is low while the round works and each round gives one clear rise.
+  bool turn = t - tick >= 20;
+  if (owed && (turn || t - rose >= PULSE_MS)) { digitalWrite(PIN_BEAT, LOW); owed = false; }
+  if (!turn) return;
   tick = t;
   look(t);
   feelWheels(t);
@@ -484,5 +488,6 @@ void loop() {
   // Never move this to a timer or PWM: those go on when the sketch does not.
   owed = alive;
   digitalWrite(PIN_BEAT, alive ? HIGH : LOW);
+  rose = millis();
   wdt_reset();
 }
