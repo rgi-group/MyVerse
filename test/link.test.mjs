@@ -381,3 +381,111 @@ test('without a base station, a creature for an adventure this tab does not have
   free(now)
   assert.equal(saved().worlds['sol:Mars'].creatures.length, 1)
 })
+
+// Two tabs without locks, where a tab can be made to read what was there before the other one's last save.
+function clash(t) {
+  const { store, saved, disk } = browser()
+  localStorage.removeItem = (k) => store.delete(k)
+  const listeners = new Set(), get = localStorage.getItem
+  const was = [globalThis.addEventListener, globalThis.removeEventListener]
+  globalThis.addEventListener = (kind, f) => { if (kind === 'storage') listeners.add(f) }
+  globalThis.removeEventListener = (kind, f) => listeners.delete(f)
+  const heard = [], a = connect((m) => heard.push(m)), b = connect(() => {})
+  t.after(() => { a.stop(); b.stop(); [globalThis.addEventListener, globalThis.removeEventListener] = was })
+  return {
+    a, b, saved, disk, heard, listeners,
+    // b saves on top of the text from before a's change
+    over(first, second) {
+      const old = store.get('myverse-v1') ?? null
+      a.send(first)
+      localStorage.getItem = (k) => (k === 'myverse-v1' ? old : get(k))
+      b.send(second)
+      localStorage.getItem = get
+    },
+    news: () => { for (const f of listeners) f({ key: 'myverse-v1' }) },
+  }
+}
+
+test('without locks, a change another tab wrote over is put back, next to the newer one', (t) => {
+  const { a, over, news, saved, heard } = clash(t)
+  a.send(block(0))
+  over(block(1), block(2))
+  assert.deepEqual(xs(saved()), [0, 2]) // overwritten
+  news()
+  assert.deepEqual(xs(saved()), [0, 1, 2])
+  assert.equal(heard.findLast((m) => m.t === 'state').worlds['sol:Mars'].blocks.length, 3)
+  const text = JSON.stringify(saved())
+  news()
+  assert.equal(JSON.stringify(saved()), text) // once is enough
+})
+
+test('without locks, a change that was written over is also noticed at the next change', (t) => {
+  const { a, over, saved } = clash(t)
+  a.send(block(0))
+  over({ t: 'life', world: 'sol:Moon', genome: randomGenome() }, block(2))
+  a.send(block(3))
+  assert.deepEqual(xs(saved()), [0, 2, 3])
+  assert.equal(saved().worlds['sol:Moon'].creatures.length, 1)
+})
+
+test('without locks, a switch-off that was written over is put back, a start over is not', (t) => {
+  const { a, b, over, news, saved } = clash(t)
+  a.send(block(0))
+  over({ t: 'settings', voice: false }, block(1))
+  assert.equal(saved().settings.voice, true)
+  news()
+  assert.equal(saved().settings.voice, false)
+  over({ t: 'reset' }, block(2))
+  news()
+  assert.deepEqual(xs(saved()), [0, 1, 2]) // it was not meant for the newer work
+  b.send({ t: 'reset' }) // seen by both: what came before it stays gone
+  news()
+  a.send(block(5))
+  assert.deepEqual(xs(saved()), [5])
+})
+
+test('a change put back while the browser cannot save is told as not saved, and saved later', (t) => {
+  const { a, over, news, saved, disk, heard } = clash(t)
+  a.send(block(0))
+  over(block(1), block(2))
+  disk.full = true
+  news()
+  assert.equal(heard.findLast((m) => m.t === 'saved').ok, false)
+  disk.full = false
+  a.send(block(3))
+  assert.deepEqual(xs(saved()), [0, 1, 2, 3])
+  assert.equal(heard.findLast((m) => m.t === 'saved').ok, true)
+})
+
+test('without a base station, voice off survives a reload though the universe no longer fits', (t) => {
+  const { store, saved } = browser()
+  let full = false
+  const set = localStorage.setItem
+  localStorage.setItem = (k, v) => { if (full && v.length > 100) throw new Error('QuotaExceededError'); set(k, v) }
+  localStorage.removeItem = (k) => store.delete(k)
+  const open = () => { const heard = [], tab = connect((m) => heard.push(m)); t.after(() => tab.stop()); return { tab, heard, voice: () => heard.findLast((m) => m.settings).settings.voice } }
+  const first = open()
+  first.tab.send(block(0))
+  full = true
+  first.tab.send({ t: 'settings', voice: false })
+  assert.equal(first.heard.findLast((m) => m.t === 'settings').pending, undefined) // it is kept
+  assert.equal(saved().settings.voice, true) // though not in the universe
+  const second = open()
+  assert.equal(second.voice(), false)
+  full = false
+  second.tab.send(block(1))
+  assert.equal(saved().settings.voice, false)
+  second.tab.send({ t: 'settings', voice: true })
+  assert.equal(open().voice(), true) // the note does not outlive a newer choice
+})
+
+test('without a base station, a switch-off that cannot be kept at all is told as waiting', (t) => {
+  const { disk } = browser(), heard = [], tab = connect((m) => heard.push(m))
+  t.after(() => tab.stop())
+  disk.full = true
+  tab.send({ t: 'settings', voice: false })
+  assert.deepEqual(heard.findLast((m) => m.t === 'settings').pending, { voice: false })
+  disk.full = false
+  tab.send(block(0))
+  assert.equal(heard.findLast((m) => m.t === 'saved').pending, undefined)
+})

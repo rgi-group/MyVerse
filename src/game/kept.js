@@ -28,6 +28,12 @@ export function keep(world, { genome, mixed }, before, run) {
   dropped()
   put([...kept, { world, genome, mixed, before: [...before], run }].slice(-MOST))
 }
+// The player leaves the lab with this creature. If it was set free but the universe has not answered,
+// say because the connection is gone, it is kept, so the lab offers it again if it never arrives.
+export function leave(world, draft, release, run) {
+  if (draft && release?.genome === draft.genome) keep(world, draft, release.before, run)
+  else dropped()
+}
 // Tells which adventure is on screen now. True when what the lab offered belongs to another one:
 // it waits with the others again, and the lab must let go of it.
 export function restarted(run) {

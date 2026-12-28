@@ -5,9 +5,13 @@ import { STOPS } from '../shared/stops.js'
 const $ = (id) => document.getElementById(id)
 const LIKES = { stars: 'Stars', planets: 'Planets', life: 'Life', build: 'Building' }
 let settings = null, tapped = false, body = false, lost = false, quiz = null, roam = { following: false, canFollow: false, stop: null }, held = null, resets = 0, run
+// Each switch, and what it was set to here without an answer yet (asked), or with one but not saved yet (pending).
+const SWITCHES = { voice: 'voice', motion: 'motion', roam: 'roam-on' }
+let asked = {}, pending = {}, healthy = true, back = false
 
 drawFace($('face'))
 const link = connect((m) => {
+  if (m.settings || m.t === 'saved') hearSwitches(m)
   if (m.t === 'state') { if (m.run !== run) $('nickname').value = m.settings.nickname; run = m.run; showNova(m.nova); showSettings(m.settings); showResets(m.resets); showQuiz(m.quiz) } // the quiz last, so its question is there whatever was just said
   if (m.t === 'settings') showSettings(m.settings)
   // Quiet at once. The switch itself still shows what is saved.
@@ -24,11 +28,13 @@ const link = connect((m) => {
     $('where').textContent = m.online ? 'Connected to your base station. Everything is stored there, at home.'
       : m.local ? 'No base station found. Progress is stored in this browser only, and shared with the game in this browser.' : 'Lost the base station. Trying again.'
     const gone = !m.online && !m.local
+    if (m.online) back = true
     if (gone !== lost) {
       lost = gone
       $('say').textContent = lost ? 'I cannot hear the base station. Trying again.' : 'There you are! I can hear you again.'
       showQuiz(quiz)
     }
+    showSwitches()
   }
   if (m.t === 'body') { body = m.connected; if (body) speak(''); showRoam() }
   if (m.t === 'roam') { roam = m; showRoam() }
@@ -50,7 +56,7 @@ function showQuiz(q) {
   $('quiz').replaceChildren(...ask, ...(q?.options ?? []).map((o) => {
     const b = document.createElement('button')
     b.textContent = o
-    b.onclick = () => link.send({ t: 'answer', choice: o, quiz: q.id })
+    b.onclick = () => link.send({ t: 'answer', choice: o, quiz: q.id, run })
     return b
   }))
 }
@@ -67,13 +73,49 @@ function showNova(n) {
 function showSettings(s) {
   settings = s
   if (document.activeElement !== $('nickname')) $('nickname').value = s.nickname
-  $('voice').checked = s.voice
   $('sound').checked = s.sound
   if (!s.voice) speak('')
-  $('motion').checked = s.motion
-  $('roam-on').checked = s.roam === true
+  showSwitches()
   showRoam()
   $('playMinutes').value = String(s.playMinutes)
+}
+
+// Off counts only once it is stored: until then a restart could switch it on again.
+function hearSwitches(m) {
+  const was = pending, open = m.pending ?? {}, all = m.settings
+  if (m.t === 'saved') healthy = m.ok
+  for (const [k, id] of Object.entries(SWITCHES)) {
+    if (k in open) delete asked[k] // the base station has it, and says itself when it is saved
+    else if (k in was) {
+      if (settings && !all) settings[k] = was[k]
+      if (!(k in asked)) $(`${id}-note`).textContent = 'Saved.'
+    }
+    if (!all || !(k in asked) || k in open) continue
+    if ((all[k] === true) === asked[k]) { delete asked[k]; $(`${id}-note`).textContent = 'Saved.' }
+    else if (m.t === 'state' && back) { delete asked[k]; $(`${id}-note`).textContent = 'That did not reach Nova. Please set it again.' }
+  }
+  pending = open
+  if (m.t === 'state') back = false
+  if (settings && !all) { showSwitches(); showRoam() }
+}
+const wanted = (k) => asked[k] ?? pending[k]
+function showSwitches() {
+  for (const [k, id] of Object.entries(SWITCHES)) {
+    const want = wanted(k), open = want !== undefined
+    $(id).checked = open ? want : settings?.[k] === true
+    $(id).indeterminate = open // a dash, neither on nor off
+    if (!open) continue
+    $(`${id}-note`).textContent = k in asked ? (lost ? `No connection, so this has not changed yet.${want || k === 'voice' ? '' : ' To stop the robot now, switch off its power.'}` : 'Saving. Please wait.')
+      : healthy ? (want ? 'Saving. It goes on once it is saved.' : 'It is off now. Saving. Please wait.')
+        : want ? 'This could not be saved, so it stays off. Trying again.'
+          : 'It is off now, but this could not be saved. It may come on again after a restart. Trying again.'
+  }
+}
+function setSwitch(k, on) {
+  asked[k] = on
+  showSwitches()
+  showRoam()
+  link.send({ t: 'settings', [k]: on })
 }
 
 $('face').onclick = () => { tapped = true; link.send({ t: 'touch' }) }
@@ -89,9 +131,9 @@ $('unlock').onsubmit = (e) => {
 // and a name already on its way is left out by the adventure it names.
 $('nickname').onchange = (e) => link.send({ t: 'settings', nickname: e.target.value, run })
 $('sound').onchange = (e) => link.send({ t: 'settings', sound: e.target.checked })
-$('voice').onchange = (e) => { if (!e.target.checked) speak(''); link.send({ t: 'settings', voice: e.target.checked }) }
-$('motion').onchange = (e) => link.send({ t: 'settings', motion: e.target.checked })
-$('roam-on').onchange = (e) => link.send({ t: 'settings', roam: e.target.checked })
+$('voice').onchange = (e) => { if (!e.target.checked) speak(''); setSwitch('voice', e.target.checked) }
+$('motion').onchange = (e) => setSwitch('motion', e.target.checked)
+$('roam-on').onchange = (e) => setSwitch('roam', e.target.checked)
 $('playMinutes').onchange = (e) => link.send({ t: 'settings', playMinutes: Number(e.target.value) })
 // The start over names the adventure that was on screen at the first tap, so it cannot erase a newer one.
 let sure = false, erase
@@ -103,7 +145,7 @@ $('reset').onclick = (e) => {
 // Driving. The robot only moves while a button is held: each message keeps the wheels turning
 // for half a second, so letting go, a locked phone or a lost connection all stop it.
 function showRoam() {
-  const on = body && settings?.roam === true && settings?.motion !== false
+  const on = body && settings?.roam === true && settings?.motion === true && wanted('motion') !== false && wanted('roam') !== false
   $('roam').hidden = !on
   if (!on) letGo()
   $('follow').hidden = !roam.canFollow

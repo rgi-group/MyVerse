@@ -552,7 +552,7 @@ test('the companion is told why the robot stopped, and Nova says so once', async
   await phone.until((m) => m.t === 'roam' && m.stop === null)
   port.emit('data', Buffer.from('R\nX tilt\nX ok\n')) // carried about with driving switched off: nothing to say
   await phone.until((m) => m.t === 'roam' && m.stop === 'tilt')
-  phone.send(JSON.stringify({ t: 'settings', roam: true }))
+  phone.send(JSON.stringify({ t: 'settings', motion: true, roam: true }))
   await phone.until((m) => m.t === 'settings')
   assert.ok(!phone.seen.some((m) => m.t === 'nova'))
   port.emit('data', Buffer.from('X stair\nX ok\nX stair\n'))
@@ -763,4 +763,131 @@ test('a creature set free just after someone else started over does not land in 
   free(next)
   await phone.until((m) => m.t === 'world')
   assert.equal(app.universe.world('sol:Mars').creatures.length, 1)
+})
+
+// A body that writes down every line it is sent.
+function robot() {
+  const it = { sent: [], port: null }
+  it.Serial = class extends EventEmitter {
+    constructor() { super(); it.port = this }
+    open(cb) { this.isOpen = true; cb(null) }
+    write(line) { it.sent.push(String(line).trim()) }
+    close() { this.isOpen = false }
+  }
+  return it
+}
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms))
+const moving = JSON.stringify({ version: 1, settings: { motion: true } })
+
+test('moving off stops the robot at once, and is told as done only when it is on disk', async (t) => {
+  const saves = holdSaves(t), it = robot()
+  const { app, file, dir } = await boot(t, moving, { serial: 'x', Serial: it.Serial })
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'saved')
+  it.port.emit('data', Buffer.from('R\n'))
+  await pause(50)
+  assert.equal(it.sent.findLast((l) => l[0] === 'E'), 'E 1')
+  phone.seen.length = 0
+  phone.send(JSON.stringify({ t: 'settings', motion: false }))
+  assert.deepEqual((await phone.until((m) => m.t === 'saved')).pending, { motion: false })
+  await pause(50)
+  assert.equal(it.sent.findLast((l) => l[0] === 'E'), 'E 0') // stopped, though nothing is saved
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).settings.motion, true)
+  assert.ok(!phone.seen.some((m) => m.t === 'settings'))
+  const late = connect(app.port)
+  assert.deepEqual((await late.until((m) => m.t === 'state')).pending, { motion: false }) // a new page is not told it is done either
+  await saves.fail()
+  const failed = await phone.until((m) => m.t === 'saved' && !m.ok)
+  assert.deepEqual(failed.pending, { motion: false })
+  assert.ok(!phone.seen.some((m) => m.t === 'settings'))
+  await saves.pass() // tried again by itself
+  const done = await phone.until((m) => m.t === 'settings')
+  assert.deepEqual([done.settings.motion, done.pending], [false, undefined])
+  assert.equal(phone.seen.findLast((m) => m.t === 'saved').pending, undefined)
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).settings.motion, false)
+  const again = await startServer({ port: 0, dist: dir, file, log() {} }) // as after a power cut right now
+  t.after(() => again.close().catch(() => {}))
+  assert.equal(again.universe.state.settings.motion, false)
+})
+
+test('moving on reaches the robot only once it is on disk', async (t) => {
+  const saves = holdSaves(t), it = robot()
+  const { app } = await boot(t, JSON.stringify({ version: 1, settings: { motion: false } }), { serial: 'x', Serial: it.Serial })
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'saved')
+  it.port.emit('data', Buffer.from('R\n'))
+  phone.seen.length = 0
+  phone.send(JSON.stringify({ t: 'settings', motion: true }))
+  assert.deepEqual((await phone.until((m) => m.t === 'saved')).pending, { motion: true })
+  await saves.fail()
+  await phone.until((m) => m.t === 'saved' && !m.ok)
+  await pause(50)
+  assert.ok(!it.sent.includes('E 1'))
+  await saves.pass()
+  await phone.until((m) => m.t === 'settings' && m.settings.motion)
+  await pause(50)
+  assert.equal(it.sent.findLast((l) => l[0] === 'E'), 'E 1')
+})
+
+test('the robot may not move at the start unless a save clearly says so', async (t) => {
+  for (const [saved, motion, copies] of [
+    [null, false, 0], ['', false, 1], ['{"version":1,', false, 1], ['null', false, 1], ['{}', false, 1], ['{"version":2,"settings":{"motion":true}}', false, 1],
+    ['{"version":1}', false, 0], ['{"version":1,"settings":{"motion":"yes"}}', false, 0], [moving, true, 0],
+  ]) await t.test(String(saved), async (t) => {
+    const it = robot(), dir = await mkdtemp(path.join(os.tmpdir(), 'myverse-')), file = path.join(dir, 'universe.json')
+    if (saved !== null) await writeFile(file, saved)
+    const app = await startServer({ port: 0, dist: dir, file, log() {}, serial: 'x', Serial: it.Serial })
+    t.after(() => app.close().catch(() => {}))
+    it.port.emit('data', Buffer.from('R\n'))
+    await pause(30)
+    assert.deepEqual(it.sent, [motion ? 'E 1' : 'E 0'])
+    assert.equal(app.universe.state.settings.motion, motion)
+    const aside = (await readdir(dir)).filter((f) => f.includes('damaged'))
+    assert.equal(aside.length, copies) // what is replaced is kept
+    if (copies) assert.equal(await readFile(path.join(dir, aside[0]), 'utf8'), saved)
+  })
+})
+
+test('a damaged save that a start over could not remove goes at the next start, a later one stays', async (t) => {
+  const { app, dir, file } = await boot(t)
+  const stuck = path.join(dir, 'universe.json.damaged-1'), later = `universe.json.damaged-${Date.now() + 1e6}`
+  await mkdir(stuck)
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'saved')
+  phone.seen.length = 0
+  phone.send(JSON.stringify({ t: 'reset' }))
+  await phone.until((m) => m.t === 'saved' && !m.erasing)
+  await app.close()
+  const good = await readFile(file, 'utf8')
+  await rmdir(stuck)
+  await writeFile(stuck, 'x')
+  await writeFile(path.join(dir, later), 'x')
+  const again = await startServer({ port: 0, dist: dir, file, log() {} })
+  t.after(() => again.close().catch(() => {}))
+  assert.deepEqual((await readdir(dir)).filter((f) => f.includes('damaged')), [later])
+  assert.equal(await readFile(file, 'utf8'), good)
+})
+
+test('only the newest few damaged saves are kept, and one that cannot go does not stop the start', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'myverse-')), file = path.join(dir, 'universe.json')
+  for (let i = 1; i <= 7; i++) await writeFile(`${file}.damaged-${i}`, 'x')
+  await writeFile(file, '{"version":1,')
+  const app = await startServer({ port: 0, dist: dir, file, log() {} })
+  t.after(() => app.close().catch(() => {}))
+  const kept = (await readdir(dir)).filter((f) => f.includes('damaged'))
+  assert.equal(kept.length, 5)
+  assert.deepEqual(kept.filter((f) => /-\d$/.test(f)).sort(), [4, 5, 6, 7].map((i) => `universe.json.damaged-${i}`))
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).version, 1)
+  await app.close()
+  await mkdir(`${file}.damaged-0`) // the oldest now, and it cannot be removed as a file
+  const lines = [], again = await startServer({ port: 0, dist: dir, file, log: (l) => lines.push(l) })
+  t.after(() => again.close().catch(() => {}))
+  assert.ok(lines.some((l) => l.startsWith('Could not remove an old damaged save')))
+})
+
+test('a new folder for the save is synced into the folder above it', async (t) => {
+  const log = watchDisk(t), dir = await mkdtemp(path.join(os.tmpdir(), 'myverse-'))
+  const app = await startServer({ port: 0, dist: dir, file: path.join(dir, 'a', 'b', 'universe.json'), log() {} })
+  t.after(() => app.close().catch(() => {}))
+  assert.deepEqual(log, ['sync a', `sync ${path.basename(dir)}`])
 })

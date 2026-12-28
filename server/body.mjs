@@ -6,7 +6,7 @@ import { STOPS } from '../src/shared/stops.js'
 export const MOODS = ['happy', 'curious', 'wow', 'love', 'think', 'sleepy']
 
 export async function createBody({ path, speech, log, onTouch, onStatus, onEvent = () => {}, Serial, tag }) {
-  let port = null, ready = false, closed = false, retry = null, talking = null, talkTimer = null, motion = true, roam = false, following = false, halt = null, heard = null, reason = null
+  let port = null, ready = false, closed = false, retry = null, talking = null, talkTimer = null, motion = false, roam = false, following = false, halt = null, heard = null, reason = null
   const SerialPort = Serial ?? (path ? (await import('serialport').catch(() => null))?.SerialPort : null)
   if (path && !SerialPort) log('The serialport package is not installed, so the robot body is off.')
 
@@ -98,7 +98,7 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
   return {
     connected: () => ready,
     settings(s) {
-      motion = s.motion
+      motion = s.motion === true
       roam = s.roam === true
       allow()
       if (!motion || !roam) stop()

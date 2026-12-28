@@ -14,7 +14,7 @@ import { solarPlanets, exoPlanets, imaginedPlanets, TYPE_LABEL } from '../shared
 import { GENES, INGREDIENTS, traits, fitness, evolve, breed, cycleBase, seedGenome, randomGenome } from '../shared/genome.js'
 import { nameChoices } from '../shared/names.js'
 import { connect } from '../shared/link.js'
-import { keep, settled, restarted, lost, dropped } from './kept.js'
+import { keep, settled, restarted, lost, dropped, leave } from './kept.js'
 import { drawFace, speak } from '../shared/face.js'
 
 const $ = (id) => document.getElementById(id)
@@ -286,7 +286,7 @@ function land() {
   })
 }
 $('back').onclick = () => {
-  if (view === 'cell') { lab = createLab(canvas); lab.show(draft.genome); setView('lab'); freed(world()) } else if (view === 'lab') { draft = null; dropped(); setView('surface') } else if (view === 'surface') through('#0d0a14', () => { chosen = planet; system.focus(orbitOf(planet)); setView('system') }); else if (!busy) { chosen = here; setView('galaxy') }
+  if (view === 'cell') { lab = createLab(canvas); lab.show(draft.genome); setView('lab'); freed(world()) } else if (view === 'lab') { leave(planet.id, draft, release, state.run); draft = release = null; setView('surface') } else if (view === 'surface') through('#0d0a14', () => { chosen = planet; system.focus(orbitOf(planet)); setView('system') }); else if (!busy) { chosen = here; setView('galaxy') }
 }
 
 // ---- Cards ------------------------------------------------------------------------------

@@ -36,12 +36,25 @@ const CANNOT = new Set(['EINVAL', 'EISDIR', 'EBADF', 'ENOSYS', 'ENOTSUP', 'EOPNO
 const cannot = (code) => CANNOT.has(code) || (process.platform === 'win32' && (code === 'EPERM' || code === 'EACCES'))
 const syncFolder = (file) => sync(path.dirname(file), 'r').catch((e) => { if (!cannot(e.code)) throw e })
 
+// A new folder is a new name too, in the folder above it.
+async function makeFolder(folder, log) {
+  const first = await mkdir(folder, { recursive: true }) // the topmost one that was not there yet
+  if (!first) return
+  try {
+    for (let d = path.resolve(folder); ; d = path.dirname(d)) {
+      await syncFolder(d)
+      if (d === path.resolve(first) || d === path.dirname(d)) return
+    }
+  } catch (e) { log(`The folder for the saved universe may not survive a power cut yet: ${e.message}`) }
+}
+
 // Removes the damaged saves that were set aside next to this save, and nothing else.
 // What goes wrong is only logged: the start over itself is already saved. Says whether all are gone.
-async function sweep(file, log) {
+// upTo: only those set aside until then.
+async function sweep(file, log, upTo = Infinity) {
   const start = `${path.basename(file)}.damaged-`, folder = path.dirname(file)
   try {
-    const copies = (await readdir(folder)).filter((f) => f.startsWith(start) && /^\d+$/.test(f.slice(start.length)))
+    const copies = (await readdir(folder)).filter((f) => f.startsWith(start) && /^\d+$/.test(f.slice(start.length)) && Number(f.slice(start.length)) <= upTo)
     if (!copies.length) return true
     const failed = (await Promise.allSettled(copies.map((f) => unlink(path.join(folder, f))))).find((r) => r.reason)
     await syncFolder(file)
@@ -51,8 +64,18 @@ async function sweep(file, log) {
   } catch (e) { log(`Could not remove every damaged save that was set aside: ${e.message}`); return false }
 }
 
+// Without a start over the damaged saves stay, as someone may want to repair one. Only the newest few, so they cannot fill the disk.
+const MOST_DAMAGED = 5
+async function trim(file, log) {
+  const start = `${path.basename(file)}.damaged-`, folder = path.dirname(file)
+  try {
+    const times = (await readdir(folder)).filter((f) => f.startsWith(start) && /^\d+$/.test(f.slice(start.length))).map((f) => Number(f.slice(start.length)))
+    for (const at of times.sort((a, b) => b - a).slice(MOST_DAMAGED)) await unlink(path.join(folder, `${start}${at}`))
+  } catch (e) { log(`Could not remove an old damaged save: ${e.message}`) } // tried again at the next start
+}
+
 export async function startServer({ port = 8080, dist = path.join(root, 'dist'), file = path.join(root, 'data', 'universe.json'), serial, Serial, speech = false, log = console.log } = {}) {
-  await mkdir(path.dirname(file), { recursive: true })
+  await makeFolder(path.dirname(file), log)
   let saved = null, damaged = false
   // A save that is there but cannot be read just now may be fine, so it is left alone and nothing starts.
   const text = await readFile(file, 'utf8').catch((e) => {
@@ -60,22 +83,27 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     throw new Error(`The saved universe could not be opened, so MyVerse did not start. The file was left as it is: ${e.message}`)
   })
   if (text !== null) {
-    try { saved = JSON.parse(text) } catch {
+    try { saved = JSON.parse(text) } catch { /* damaged */ }
+    // Readable, but not a universe we know, is damaged too: it must not be replaced without a copy.
+    if (saved?.version !== 1) {
       log('The saved universe could not be read. A new one is started, with voice and moving switched off.')
       // What the grown-up had switched off cannot be known any more, so nothing starts switched on.
       saved = { version: 1, settings: { voice: false, motion: false } }
       damaged = true
     }
   }
-  const universe = new Universe(saved), aside = `${file}.damaged-${Date.now()}`
+  const universe = new Universe(saved)
+  // The robot may move only if a save says so. With no save, or one that does not say, a grown-up has to switch it on.
+  for (const k of ['motion', 'roam']) universe.state.settings[k] = saved?.settings?.[k] === true
+  const aside = `${file}.damaged-${Date.now()}`
 
   // save() resolves to whether everything so far is on disk.
-  // A switch counts as on once a save made after it was last switched on has reached the disk.
-  const SWITCHES = ['voice', 'motion', 'roam'], since = { voice: 0, motion: 0, roam: 0 }
+  // A switch counts as on once a save made after it was last switched on has reached the disk. touched: when it was last switched either way.
+  const SWITCHES = ['voice', 'motion', 'roam'], since = { voice: 0, motion: 0, roam: 0 }, touched = { ...since }
   // tick counts every change. savedAt is the last one on disk, resetAt the last start over,
   // sweptAt the last start over after which the damaged saves were removed.
   let tick = 0, savedAt = 0, resetAt = 0, sweptAt = 0
-  let body, dirty = false, writing = Promise.resolve(true), healthy = true, owed = null, resets = 0, newest = 0
+  let body, dirty = false, writing = Promise.resolve(true), healthy = true, owed = null, resets = 0, newest = 0, replaced = false
   let onDisk = structuredClone(universe.state.settings)
   // A removal that failed is tried again with every later save, and on its own when there is nothing to save.
   const tidy = async () => { if (resetAt > sweptAt && resetAt <= savedAt) { const upTo = resetAt; if (await sweep(file, log)) sweptAt = upTo } }
@@ -91,6 +119,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       if (damaged) {
         await link(file, aside).catch(async () => { await copyFile(file, aside); await sync(aside, 'r+') }) // some disks have no links
         damaged = false
+        replaced = true
         await syncFolder(file)
         log('The damaged universe was set aside.')
       }
@@ -101,6 +130,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       body?.settings(heard()) // a voice switched on may now be heard
       // A damaged save can still hold the old nickname and progress, so it goes once the start over is on disk.
       await tidy()
+      if (replaced) { replaced = false; await trim(file, log) }
       return true
     }).catch((e) => { dirty = true; log(`Could not save: ${e.message}`); return false })
       .then((ok) => {
@@ -172,7 +202,13 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     onEvent: stopNews,
   })
   // all: everything sent before this is on disk. erasing: a start over is not on disk yet.
-  const savedNews = () => ({ t: 'saved', ok: healthy, all: savedAt === tick, erasing: resetAt > savedAt })
+  const savedNews = () => ({ t: 'saved', ok: healthy, all: savedAt === tick, erasing: resetAt > savedAt, ...waiting() })
+  // pending: what each switch was last set to, for those where that is not on disk yet. Off works at once,
+  // but until it is on disk a restart could undo it, so no page may show it as done.
+  function waiting() {
+    const list = SWITCHES.filter((k) => touched[k] > savedAt)
+    return list.length ? { pending: Object.fromEntries(list.map((k) => [k, universe.state.settings[k]])) } : {}
+  }
   function broadcast(msg) {
     const text = JSON.stringify(msg)
     for (const c of wss.clients) if (c.readyState === 1) c.send(text)
@@ -188,7 +224,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   const whole = (m) => {
     const settings = { ...m.settings }
     for (const k of SWITCHES) settings[k] &&= since[k] <= savedAt
-    return { ...m, settings }
+    return { ...m, settings, ...waiting() }
   }
   // The body follows the same rule: voice, moving and driving go off at once, and on only when the save has it.
   const heard = () => whole({ settings: universe.state.settings }).settings
@@ -224,7 +260,9 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     const before = { ...universe.state.settings }
     const out = universe.handle(msg)
     if (out.length || msg.t === 'active') { dirty = true; tick++ }
-    for (const k of SWITCHES) if (universe.state.settings[k] && !before[k]) since[k] = tick
+    for (const k of SWITCHES) if (universe.state.settings[k] !== before[k]) { touched[k] = tick; if (!before[k]) since[k] = tick }
+    // The robot comes first: what was switched off stops before anything is told or saved.
+    if (out.some((m) => m.t === 'settings' || m.t === 'state')) body.settings(heard())
     for (const m of out) {
       // The body obeys a switch-off at once. A switch-on reaches it, and is shown, only after it is on disk,
       // so "motion off" on the phone is still off after a power cut.
@@ -233,23 +271,30 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
         broadcast({ t: 'sound', sound: m.settings.sound !== false })
         // So does every browser that speaks for Nova. Switching the voice on waits for the save.
         if (!m.settings.voice) broadcast({ t: 'voice', voice: false })
+        if (waiting().pending) broadcast(savedNews())
         tellSaved(m.settings)
       } else if (m.t === 'state') {
         // Starting over replaces the settings, so older settings news must not arrive after it.
         resets++
         // A power cut before the save would bring the old adventure back, so that it is not saved yet is told first.
         resetAt = tick
+        universe.state.erasedAt = Date.now() // saved too, so the next start can finish removing what is left
         broadcast(savedNews())
         broadcast(whole(m))
         tellSaved(m.settings)
       } else broadcast(m)
       if (m.t === 'nova') body.react(m, heard())
-      if (m.t === 'settings' || m.t === 'state') { body.settings(heard()); broadcast(roamNews()) }
+      if (m.t === 'settings' || m.t === 'state') broadcast(roamNews())
     }
   }
   body.settings(heard())
   // What replaces a damaged save goes to disk now, or a power cut would bring back a new start with everything switched on.
   if (damaged) { dirty = true; tick++; await save() }
+  else {
+    // An earlier start over may have been stopped before it could remove these.
+    if (universe.state.erasedAt > 0) await sweep(file, log, universe.state.erasedAt)
+    await trim(file, log)
+  }
 
   wss.on('connection', (ws) => {
     let budget = 40

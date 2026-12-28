@@ -62,6 +62,7 @@ The base station sends the game compressed and keeps it in memory, and a browser
 ## Children's privacy
 
 - No accounts, adverts, tracking, camera or microphone. Nothing is sent to the internet by this code. (Some browsers use an online voice for speech; turn Nova's voice off in the companion if that matters. Without a base station the switch is kept in the browser: while the game warns that it cannot save, the voice is off only until the page is opened again.)
+- The robot stays still until a grown-up ticks "Robot may move its head, ears and tail" in the companion's settings. Switching it off stops the robot at once. The setting shows a dash until the base station has stored it, because before that a restart could undo it. If the stored settings are missing or damaged, the robot stays still.
 - Names of stars and creatures come from generated lists. The one thing that can be typed is the explorer's nickname, in the companion's settings. The base station stores it and every device that opens the game at home can see it, so use a nickname, not a real name. Once a start over is saved, the base station also removes any damaged saves it had set aside, as they can hold the old nickname and progress. If it cannot remove them it says so in its log and tries again every few seconds; files named like the save with `.damaged-` and a number after it can also be deleted by hand.
 - Settings sit behind a small sum. That keeps young children out; it is not security. Anyone on the home Wi-Fi can open the game, so do not expose the server to the internet.
 

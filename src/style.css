@@ -92,6 +92,7 @@ dialog form { display: flex; justify-content: space-between; align-items: center
 .stat { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 12px }
 .stat .bar { height: 18px; border-radius: 9px } .stat .bar i { border-radius: 9px }
 .app label { display: grid; gap: 4px } .app label.on { display: flex; align-items: center; gap: 12px; min-height: 44px }
+.app label + .small[role=status] { margin: 0 0 4px 40px } .app label + .small[role=status]:empty { display: none }
 .app input[type=checkbox] { width: 28px; height: 28px; accent-color: var(--teal); flex: none }
 .app a { color: var(--ink) }
 
