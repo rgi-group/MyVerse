@@ -258,6 +258,8 @@ function showRoam() {
     : roam.canFollow ? 'Hold an arrow to drive. Let go to stop.' : 'Hold an arrow to drive. Let go to stop. Following needs the wrist tag, which is not set up yet.'
   const why = STOPS[roam.stop] ?? ''
   if ($('roam-stop').textContent !== why) $('roam-stop').textContent = why // unchanged words are not read out again
+  // An arrow held from before the stop must not drive Nova off once the go button is pressed.
+  if (NEEDS_BUTTON.has(roam.stop)) letGo()
   // With driving off, the head, ears and tail may still be waiting for the go button.
   const still = !on && body && settings?.motion === true && NEEDS_BUTTON.has(roam.stop) ? why : ''
   if ($('calm-stop').textContent !== still) $('calm-stop').textContent = still

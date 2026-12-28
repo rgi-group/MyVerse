@@ -599,8 +599,36 @@ test('every stop the Arduino can report has words, ends following, and says when
     assert.equal(body.following(), why === 'near', why)
   }
   // Those that last until the go button is pressed say so, in both places.
-  assert.deepEqual(words.slice(kinds.indexOf('RESTART')).sort(), [...NEEDS_BUTTON].sort())
-  for (const [why, say] of Object.entries(STOPS)) assert.equal(/press the small go button on my back/.test(say), NEEDS_BUTTON.has(why), why)
+  // Only the Pi can tell a restart of its own doing from one that nobody asked for.
+  assert.deepEqual([...words.slice(kinds.indexOf('START')), 'restart'].sort(), [...NEEDS_BUTTON].sort())
+  for (const [why, say] of Object.entries(STOPS)) assert.equal(/press the small go button on my back/i.test(say), NEEDS_BUTTON.has(why), why)
+  body.close()
+})
+
+test('after every start the Arduino waits for the go button, and the Pi says why', async (t) => {
+  const it = pretend(t), body = await it.make(true)
+  it.hear('R\nX start\nX start\n') // opening the port restarts it
+  assert.equal(body.reason(), 'start')
+  assert.match(STOPS.start, /awake/)
+  body.settings({ voice: true, motion: true, roam: true })
+  body.follow(true)
+  it.hear('X start\n') // following does not begin by itself once the button is pressed
+  assert.equal(body.following(), false)
+  it.hear('X ok\n')
+  assert.equal(body.reason(), null)
+  body.follow(true)
+  it.hear('R\n') // nobody opened the port, so it restarted by itself
+  it.hear('X start\n')
+  assert.equal(body.reason(), 'restart')
+  assert.equal(body.following(), false)
+  it.hear('X ok\nX stall\nR\nX start\n') // the hair may still be in the wheel
+  assert.equal(body.reason(), 'stall')
+  it.hear('X ok\n')
+  assert.equal(body.reason(), null)
+  it.port.emit('close') // the lead was pulled and put back
+  it.pass(3100)
+  it.hear('R\nX start\n')
+  assert.equal(body.reason(), 'start')
   body.close()
 })
 

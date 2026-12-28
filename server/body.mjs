@@ -1,14 +1,14 @@
 // Talks to Nova's body: an Arduino over USB serial, and optionally espeak-ng for a voice.
 // Line protocol, documented in docs/robot.md. With no Arduino everything still runs.
 import { spawn } from 'node:child_process'
-import { STOPS } from '../src/shared/stops.js'
+import { STOPS, NEEDS_BUTTON } from '../src/shared/stops.js'
 
 export const MOODS = ['happy', 'curious', 'wow', 'love', 'think', 'sleepy']
 const BEAT_MS = 150, TAG_MS = 500
 const WAITS = new Set([null, 'near', 'tag']) // following goes on by itself after these. Every other stop ends it
 
 export async function createBody({ path, speech, log, onTouch, onStatus, onEvent = () => {}, Serial, tag }) {
-  let port = null, ready = false, closed = false, retry = null, talking = null, talkTimer = null, motion = false, roam = false, following = false, halt = null, heard = null, reason = null, tagLost = false
+  let port = null, ready = false, closed = false, retry = null, talking = null, talkTimer = null, motion = false, roam = false, following = false, halt = null, heard = null, reason = null, tagLost = false, opened = false, mixedUp = false
   const SerialPort = Serial ?? (path ? (await import('serialport').catch(() => null))?.SerialPort : null)
   if (path && !SerialPort) log('The serialport package is not installed, so the robot body is off.')
 
@@ -41,8 +41,13 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
   // What stopped Nova is over. A tag that went quiet meanwhile is still missing, so say that next.
   const cleared = () => stopped(following && tagLost ? 'tag' : null)
 
+  // The Arduino always starts stopped and knows only that it started. What stopped it before that may still
+  // need a look, such as hair in a wheel, so an older reason stays until the go button has been pressed.
+  const awake = () => stopped(NEEDS_BUTTON.has(reason) && reason !== 'start' ? reason : mixedUp ? 'restart' : 'start')
+
   function open() {
     if (closed || !SerialPort) return
+    opened = true
     let buffer = ''
     // 9600 baud on purpose: the LED library pauses interrupts and faster bytes get lost.
     const mine = (port = new SerialPort({ path, baudRate: 9600, autoOpen: false }))
@@ -60,9 +65,17 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
       const lines = buffer.split('\n')
       buffer = lines.pop()
       for (const line of lines.map((l) => l.trim())) {
-        if (line === 'R') { setReady(true); allow(); cleared() } // switched on again, so a fresh start
+        if (line === 'R') {
+          // Opening the port restarts the Arduino. If it starts again after that, it was not our doing.
+          mixedUp = !opened
+          opened = false
+          setReady(true)
+          allow()
+          if (!NEEDS_BUTTON.has(reason)) cleared()
+        }
         if (line.startsWith('T ')) onTouch(line.slice(2))
         if (line === 'X ok') cleared()
+        else if (line === 'X start') awake()
         else if (line.startsWith('X ') && Object.hasOwn(STOPS, line.slice(2))) stopped(line.slice(2))
       }
     })

@@ -33,8 +33,8 @@ test('when a lost start over brings a quiz back, the notice and the question are
   assert.match(nodes.quiz.textContent, /Why is Mars red\?.*Rusty dust/)
 })
 
-async function companion() {
-  const nodes = {}, sent = []
+async function companion(nodes = {}) {
+  const sent = []
   let ws
   Object.assign(globalThis, {
     location: { host: 'nova.local', protocol: 'http:' }, addEventListener() {},
@@ -177,6 +177,26 @@ test('the companion says to press the go button, with driving on and with only t
   assert.deepEqual(shown(), [true, false]) // once is enough
   hear({ t: 'roam', following: false, canFollow: false, stop: null })
   assert.deepEqual(shown(), [false, false])
+})
+
+test('an arrow held when Nova needs the go button is let go, so the press does not drive Nova off', async (t) => {
+  const arrow = { ...element(), dataset: { x: '0', y: '1' } }
+  const { sent, hear, state } = await companion({ pad: { ...element(), querySelectorAll: () => [arrow] } })
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  hear({ t: 'body', connected: true })
+  hear(state({ settings: { ...state().settings, roam: true } }))
+  const drives = () => sent.filter((m) => m.t === 'drive').length
+  arrow.onpointerdown({ preventDefault() {} })
+  t.mock.timers.tick(400)
+  assert.equal(drives(), 3)
+  hear({ t: 'roam', following: false, canFollow: false, stop: 'near' })
+  t.mock.timers.tick(200)
+  assert.equal(drives(), 4) // this one needs no button
+  hear({ t: 'roam', following: false, canFollow: false, stop: 'tilt' })
+  assert.deepEqual(sent.at(-1), { t: 'stop' })
+  hear({ t: 'roam', following: false, canFollow: false, stop: null })
+  t.mock.timers.tick(1000)
+  assert.equal(drives(), 4)
 })
 
 test('the companion opens in a browser without a base station, which answers at once', async (t) => {
