@@ -206,9 +206,10 @@ function fly(s) {
   $('title').textContent = `Flying to ${starName(s)}`
   $('sub').textContent = distanceText(s)
   play('fly')
+  const run = state.run // a flight begun in one adventure does not count in the next
   galaxy.flyTo(s.pos, s.view ?? 4, () => {
     chosen = s
-    link.send({ t: 'event', kind: 'visitStar', name: starName(s), tags: s.tags ?? starTags(s) })
+    link.send({ t: 'event', kind: 'visitStar', name: starName(s), tags: s.tags ?? starTags(s), run })
     refresh()
   }, s.landmark ? null : tempColour(starTemp(s.ci)))
 }
@@ -251,6 +252,7 @@ function choosePlanet(p) {
 function land() {
   const p = chosen
   if (busy) return
+  const run = state.run // as with a flight
   system.dive(orbitOf(p))
   through(`#${worldLook(p, planetPalette(p)).horizon.getHexString()}`, () => {
     planet = p
@@ -264,7 +266,7 @@ function land() {
     setView('surface')
     announce(planetName(planet), TYPE_LABEL[planet.type])
     play('land')
-    link.send({ t: 'event', kind: 'land', name: planetName(planet), tags: planet.id.startsWith('sol:') ? [planet.id.slice(4), planet.type] : [planet.type] })
+    link.send({ t: 'event', kind: 'land', name: planetName(planet), tags: planet.id.startsWith('sol:') ? [planet.id.slice(4), planet.type] : [planet.type], run })
   })
 }
 $('back').onclick = () => {
