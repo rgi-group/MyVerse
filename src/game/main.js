@@ -203,7 +203,7 @@ function starTags(s) {
 }
 function fly(s) {
   if (state.run === undefined) { // no adventure known yet: wait for it, so the visit can be counted in it
-    waiting = () => fly(s)
+    waiting = () => { if (view === 'galaxy') fly(s) } // not if the player has gone elsewhere meanwhile
     $('title').textContent = 'Getting ready…'
     return
   }
@@ -260,7 +260,8 @@ function land() {
   const p = chosen
   if (busy) return
   if (state.run === undefined) { // as with a flight
-    waiting = land
+    const sys = system // only if the same planet is still chosen in the same system when the adventure is known
+    waiting = () => { if (system && system === sys && chosen === p) land() }
     $('title').textContent = 'Getting ready…'
     return
   }
