@@ -34,6 +34,7 @@ const fmt = (v) => (v >= 1000 ? Math.round(v).toLocaleString('en') : Number(v.to
 
 const canvas = $('sky')
 const state = { names: {}, worlds: {}, settings: { voice: true }, body: false }
+const same = (a, b) => a === b || (!!a && !!b && (a.id ?? a.name) !== undefined && (a.id ?? a.name) === (b.id ?? b.name)) // the same place, even as a fresh object
 let waiting = null // a flight or landing asked for before the adventure is known; it starts when it is
 let galaxy, view = 'loading', active = null, system = null, surface = null, lab = null, cell = null
 // tests: the experiments of this landing. riding: the ship is a rover just now.
@@ -204,7 +205,7 @@ function starTags(s) {
 function fly(s) {
   if (state.run === undefined) { // no adventure known yet: wait for it, so the visit can be counted in it
     const was = chosen // not if the player has gone elsewhere or picked something else meanwhile
-    waiting = () => { if (view === 'galaxy' && chosen === was) fly(s) }
+    waiting = () => { if (view === 'galaxy' && same(chosen, was)) fly(s) }
     $('title').textContent = 'Getting ready…'
     return
   }
@@ -262,7 +263,7 @@ function land() {
   if (busy) return
   if (state.run === undefined) { // as with a flight
     const sys = system // only if the same planet is still chosen in the same system when the adventure is known
-    waiting = () => { if (system && system === sys && chosen === p) land() }
+    waiting = () => { if (system && system === sys && same(chosen, p)) land() }
     $('title').textContent = 'Getting ready…'
     return
   }
