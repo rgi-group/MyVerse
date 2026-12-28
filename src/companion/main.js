@@ -4,11 +4,11 @@ import { STOPS } from '../shared/stops.js'
 
 const $ = (id) => document.getElementById(id)
 const LIKES = { stars: 'Stars', planets: 'Planets', life: 'Life', build: 'Building' }
-let settings = null, tapped = false, body = false, lost = false, quiz = null, roam = { following: false, canFollow: false, stop: null }, held = null, resets = 0
+let settings = null, tapped = false, body = false, lost = false, quiz = null, roam = { following: false, canFollow: false, stop: null }, held = null, resets = 0, run
 
 drawFace($('face'))
 const link = connect((m) => {
-  if (m.t === 'state') { showNova(m.nova); showSettings(m.settings); showResets(m.resets); showQuiz(m.quiz) } // the quiz last, so its question is there whatever was just said
+  if (m.t === 'state') { run = m.run; showNova(m.nova); showSettings(m.settings); showResets(m.resets); showQuiz(m.quiz) } // the quiz last, so its question is there whatever was just said
   if (m.t === 'settings') showSettings(m.settings)
   // Quiet at once. The switch itself still shows what is saved.
   if (m.t === 'voice') { settings.voice = m.voice; if (!m.voice) speak('') }
@@ -91,10 +91,11 @@ $('voice').onchange = (e) => { if (!e.target.checked) speak(''); link.send({ t: 
 $('motion').onchange = (e) => link.send({ t: 'settings', motion: e.target.checked })
 $('roam-on').onchange = (e) => link.send({ t: 'settings', roam: e.target.checked })
 $('playMinutes').onchange = (e) => link.send({ t: 'settings', playMinutes: Number(e.target.value) })
-let sure = false
+// The start over names the adventure that was on screen at the first tap, so it cannot erase a newer one.
+let sure = false, erase
 $('reset').onclick = (e) => {
-  if (!sure) { sure = true; e.target.textContent = 'Tap again to erase everything'; setTimeout(() => { sure = false; e.target.textContent = 'Start over' }, 4000); return }
-  link.send({ t: 'reset' })
+  if (!sure) { sure = true; erase = run; e.target.textContent = 'Tap again to erase everything'; setTimeout(() => { sure = false; e.target.textContent = 'Start over' }, 4000); return }
+  link.send({ t: 'reset', run: erase })
 }
 
 // Driving. The robot only moves while a button is held: each message keeps the wheels turning

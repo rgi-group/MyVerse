@@ -37,17 +37,18 @@ const cannot = (code) => CANNOT.has(code) || (process.platform === 'win32' && (c
 const syncFolder = (file) => sync(path.dirname(file), 'r').catch((e) => { if (!cannot(e.code)) throw e })
 
 // Removes the damaged saves that were set aside next to this save, and nothing else.
-// What goes wrong is only logged: the start over itself is already saved.
+// What goes wrong is only logged: the start over itself is already saved. Says whether all are gone.
 async function sweep(file, log) {
   const start = `${path.basename(file)}.damaged-`, folder = path.dirname(file)
   try {
     const copies = (await readdir(folder)).filter((f) => f.startsWith(start) && /^\d+$/.test(f.slice(start.length)))
-    if (!copies.length) return
+    if (!copies.length) return true
     const failed = (await Promise.allSettled(copies.map((f) => unlink(path.join(folder, f))))).find((r) => r.reason)
     await syncFolder(file)
     if (failed) throw failed.reason
     log('Someone started over, so the damaged saves that were set aside are removed.')
-  } catch (e) { log(`Could not remove every damaged save that was set aside: ${e.message}`) }
+    return true
+  } catch (e) { log(`Could not remove every damaged save that was set aside: ${e.message}`); return false }
 }
 
 export async function startServer({ port = 8080, dist = path.join(root, 'dist'), file = path.join(root, 'data', 'universe.json'), serial, Serial, speech = false, log = console.log } = {}) {
@@ -76,8 +77,10 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   let tick = 0, savedAt = 0, resetAt = 0, sweptAt = 0
   let body, dirty = false, writing = Promise.resolve(true), healthy = true, owed = null, resets = 0, newest = 0
   let onDisk = structuredClone(universe.state.settings)
+  // A removal that failed is tried again with every later save, and on its own when there is nothing to save.
+  const tidy = async () => { if (resetAt > sweptAt && resetAt <= savedAt) { const upTo = resetAt; if (await sweep(file, log)) sweptAt = upTo } }
   const save = () => {
-    if (!dirty) return writing
+    if (!dirty) return resetAt > sweptAt ? (writing = writing.then(async (ok) => { await tidy(); return ok })) : writing
     dirty = false
     const json = JSON.stringify(universe.state), settings = structuredClone(universe.state.settings), at = tick
     writing = writing.then(async () => {
@@ -97,7 +100,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       savedAt = at
       body?.settings(heard()) // a voice switched on may now be heard
       // A damaged save can still hold the old nickname and progress, so it goes once the start over is on disk.
-      if (resetAt > sweptAt && resetAt <= at) { sweptAt = resetAt; await sweep(file, log) }
+      await tidy()
       return true
     }).catch((e) => { dirty = true; log(`Could not save: ${e.message}`); return false })
       .then((ok) => {

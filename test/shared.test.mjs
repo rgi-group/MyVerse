@@ -501,3 +501,15 @@ test('what was meant for the adventure before a start over does not reach the ne
     assert.deepEqual([u.world('w').creatures.length, u.world('w').blocks.length], [2, 1])
   }
 })
+
+test('a start over meant for an earlier adventure does not erase the one after it', () => {
+  const u = new Universe(null)
+  const first = u.snapshot().run
+  u.handle({ t: 'reset', run: first })
+  const second = u.snapshot().run
+  assert.notEqual(second, first)
+  u.handle({ t: 'settings', nickname: 'Pip' })
+  assert.deepEqual(u.handle({ t: 'reset', run: first }), [])
+  assert.equal(u.snapshot().run, second)
+  assert.equal(u.state.settings.nickname, 'Pip')
+})

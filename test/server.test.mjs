@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import fs, { mkdtemp, writeFile, readFile, mkdir, readdir, rm } from 'node:fs/promises'
+import fs, { mkdtemp, writeFile, readFile, mkdir, readdir, rm, rmdir } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
 import { syncBuiltinESMExports } from 'node:module'
 import http from 'node:http'
@@ -731,6 +731,23 @@ test('a damaged save that cannot be removed does not fail the start over', async
   assert.equal((await phone.until((m) => m.t === 'saved' && !m.erasing)).ok, true)
   assert.ok(!(await readdir(dir)).includes('universe.json.damaged-2'))
   assert.equal(lines.filter((l) => l.startsWith('Could not remove')).length, 1)
+})
+
+test('a damaged save that could not be removed is tried again, also when the server closes', async (t) => {
+  const lines = []
+  const { app, dir } = await boot(t, null, { log: (l) => lines.push(l) })
+  const stuck = path.join(dir, 'universe.json.damaged-1')
+  await mkdir(stuck) // a folder cannot be removed as a file
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'saved')
+  phone.seen.length = 0
+  phone.send(JSON.stringify({ t: 'reset' }))
+  await phone.until((m) => m.t === 'saved' && !m.erasing)
+  await rmdir(stuck)
+  await writeFile(stuck, 'x') // now it can go
+  await app.close() // nothing new to save, yet the removal is owed
+  assert.ok(!(await readdir(dir)).includes('universe.json.damaged-1'))
+  assert.equal(lines.filter((l) => l.includes('are removed')).length, 1)
 })
 
 test('a creature set free just after someone else started over does not land in the new adventure', async (t) => {
