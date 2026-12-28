@@ -881,6 +881,29 @@ test('a damaged save that a start over could not remove goes at the next start, 
   assert.equal(await readFile(file, 'utf8'), good)
 })
 
+test('a removal that fails at the start is tried again while running and at the close, and later damaged saves stay', async (t) => {
+  for (const how of ['while running', 'at the close']) await t.test(how, async (t) => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'myverse-')), file = path.join(dir, 'universe.json')
+    const erasedAt = Date.now() - 1e6, stuck = `${file}.damaged-1`, later = `universe.json.damaged-${erasedAt + 1}`
+    await writeFile(file, JSON.stringify({ version: 1, erasedAt }))
+    await mkdir(stuck) // a folder cannot be removed as a file
+    await writeFile(path.join(dir, later), 'x')
+    const lines = [], app = await startServer({ port: 0, dist: dir, file, log: (l) => lines.push(l) })
+    t.after(() => app.close().catch(() => {}))
+    const left = async () => (await readdir(dir)).filter((f) => f.includes('damaged')).sort()
+    assert.deepEqual(await left(), ['universe.json.damaged-1', later].sort())
+    if (how === 'while running') {
+      await new Promise((ok) => setTimeout(ok, 3300)) // one more try that fails, and says nothing new
+      assert.equal(lines.filter((l) => l.startsWith('Could not remove every')).length, 1)
+    }
+    await rmdir(stuck)
+    await writeFile(stuck, 'x') // now it can go
+    if (how === 'at the close') await app.close()
+    else for (let i = 0; i < 50 && (await left()).length > 1; i++) await new Promise((ok) => setTimeout(ok, 100))
+    assert.deepEqual(await left(), [later])
+  })
+})
+
 test('only the newest few damaged saves are kept, and one that cannot go does not stop the start', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'myverse-')), file = path.join(dir, 'universe.json')
   for (let i = 1; i <= 7; i++) await writeFile(`${file}.damaged-${i}`, 'x')

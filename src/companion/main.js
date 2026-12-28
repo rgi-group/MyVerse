@@ -13,7 +13,7 @@ let lock = null, choosing = false
 let alone = true, calmed = null // alone: no base station, so no robot. calmed: the robot was switched off here, 'asked' or 'done'
 
 drawFace($('face'))
-const link = connect((m) => {
+function hear(m) {
   if (m.settings || m.t === 'saved') hearSwitches(m)
   if (m.t === 'state') { if (m.run !== run) $('nickname').value = m.settings.nickname; run = m.run; showNova(m.nova); showSettings(m.settings); showResets(m.resets); showQuiz(m.quiz) } // the quiz last, so its question is there whatever was just said
   if (m.t === 'settings') showSettings(m.settings)
@@ -41,13 +41,14 @@ const link = connect((m) => {
       lost = gone
       $('say').textContent = lost ? 'I cannot hear the base station. Trying again.' : 'There you are! I can hear you again.'
       showQuiz(quiz)
+      if (lost) shut() // a new connection starts locked too
     }
     showSwitches()
   }
   if (m.t === 'body') { body = m.connected; if (body) speak(''); showRoam() }
   if (m.t === 'roam') { roam = m; showRoam() }
   if (m.t === 'saved') { $('unerased').hidden = !m.erasing; $('unsaved').hidden = m.ok || !!m.erasing }
-})
+}
 
 // Fewer than before means that the last start over was lost before it was saved.
 function showResets(n) {
@@ -96,7 +97,8 @@ function hearSwitches(m) {
     if (k in open) delete asked[k] // the base station has it, and says itself when it is saved
     else if (k in was) {
       if (settings && !all) settings[k] = was[k]
-      if (!(k in asked)) $(`${id}-note`).textContent = 'Saved.'
+      // A base station that restarted before the save comes back with what it had before.
+      if (!(k in asked)) $(`${id}-note`).textContent = all && (all[k] === true) !== was[k] ? 'This was not saved, so it has changed back. Please set it again.' : 'Saved.'
     }
     if (!all || !(k in asked) || k in open) continue
     if ((all[k] === true) === asked[k]) { delete asked[k]; $(`${id}-note`).textContent = 'Saved.' }
@@ -146,6 +148,7 @@ const PIN_WORDS = {
   locked: () => 'The settings are locked again. Please type the PIN first.',
   unsaved: () => 'The PIN could not be saved, so nothing has changed. Please try again.',
   cannot: () => 'This page cannot check a PIN. In a browser without a base station that needs an address that starts with https.',
+  shaky: (m) => `The PIN is ${m.set ? 'changed' : 'removed'}, but a power cut could still undo that. Please check the storage of the base station.`,
   set: () => 'The PIN is saved.',
   removed: () => 'The PIN is removed. Nobody can change the settings until a new one is chosen.',
 }
@@ -158,9 +161,15 @@ function showLock(m) {
   $('gate-note').textContent = m.broken ? 'The saved PIN cannot be read, so the settings stay locked. The README tells how to choose a new one.' : PIN_WORDS[m.why]?.(m) ?? (m.set ? '' : $('gate-note').textContent)
   showGate()
   // The page changes under the keyboard and the screen reader, so they are taken along.
-  if (m.open && (!was?.open || m.why === 'set')) $('settings-title').focus()
+  if (m.open && (!was?.open || m.why === 'set' || m.why === 'shaky')) $('settings-title').focus()
   else if (!m.open && inside) $('gate-title').focus()
   else if (m.why && !$('ask').hidden) $('pin').focus()
+}
+// Closes the settings on this page at once, without waiting for an answer.
+function shut() {
+  choosing = false
+  if (lock?.open) showLock({ ...lock, open: false, why: undefined })
+  else if (lock) showGate()
 }
 function showGate() {
   const { set, open, broken } = lock
@@ -204,7 +213,7 @@ $('choose').onsubmit = (e) => {
   link.send({ t: 'pin', pin })
 }
 $('pin-change').onclick = choose
-$('pin-lock').onclick = () => { choosing = false; $('gate-note').textContent = ''; link.send({ t: 'lock' }) }
+$('pin-lock').onclick = () => { shut(); link.send({ t: 'lock' }) }
 let removing = false
 $('pin-remove').onclick = (e) => {
   if (!removing) { removing = true; e.target.textContent = 'Tap again to remove the PIN'; setTimeout(() => { removing = false; e.target.textContent = 'Remove PIN' }, 4000); return }
@@ -270,3 +279,6 @@ $('halt').onclick = () => { letGo(); link.send({ t: 'stop' }) }
 $('follow').onclick = () => link.send({ t: 'follow', on: !roam.following })
 addEventListener('blur', letGo)
 document.addEventListener('visibilitychange', () => { if (document.hidden) letGo() })
+
+// Last, as a browser without a base station answers at once, and that needs everything above.
+const link = connect(hear)

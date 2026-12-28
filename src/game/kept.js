@@ -30,8 +30,9 @@ export function keep(world, { genome, mixed }, before, run) {
 }
 // The player leaves the lab with this creature. If it was set free but the universe has not answered,
 // say because the connection is gone, it is kept, so the lab offers it again if it never arrives.
-export function leave(world, draft, release, run) {
-  if (draft && release?.genome === draft.genome) keep(world, draft, release.before, run)
+// release.run: the adventure it was set free in, which may no longer be the one on screen.
+export function leave(world, draft, release) {
+  if (draft && release?.genome === draft.genome) keep(world, draft, release.before, release.run)
   else dropped()
 }
 // Tells which adventure is on screen now. True when what the lab offered belongs to another one:

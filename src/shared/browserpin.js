@@ -18,6 +18,8 @@ const same = (a, b) => a.length === b.length && a.reduce((d, x, i) => d | (x ^ b
 export function browserKeeper(now = Date.now) {
   return createKeeper({
     now,
+    // Browsers offer locks on https and localhost only, as with scrambling.
+    hold: (f) => (globalThis.navigator?.locks ? navigator.locks.request(PIN_KEY, f) : f()),
     load() {
       try {
         const saved = localStorage.getItem(PIN_KEY)

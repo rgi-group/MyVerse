@@ -18,12 +18,13 @@ export function split({ t, run, ...rest }) {
 
 // Knows the PIN, for a whole house or a whole browser.
 // load: the stored record, null when there is no PIN, undefined when it cannot be read.
-// store: keeps a record, or null to remove it, and throws when that fails. make: a record for a PIN. check: whether a PIN fits a record.
-// now: a clock in milliseconds.
-export function createKeeper({ load, store, make, check, now }) {
+// store: keeps a record, or null to remove it, and throws when that fails. If load then gives the new one all the same,
+// it is in use but may not last. make: a record for a PIN. check: whether a PIN fits a record.
+// now: a clock in milliseconds. hold: runs a function while no other keeper of the same record can run one.
+export function createKeeper({ load, store, make, check, now, hold = (f) => f() }) {
   let line = Promise.resolve(), seen = 0, until = 0, missed = 0
   // One at a time, so many tries sent together are still counted one by one.
-  const turn = (f) => { const mine = line.then(f); line = mine.catch(() => {}); return mine }
+  const turn = (f) => { const mine = line.then(() => hold(f)); line = mine.catch(() => {}); return mine }
   // The count is stored, so a restart does not give new free tries. It then waits the whole time again.
   function wait() {
     const tries = Math.max(load()?.tries ?? 0, missed), ms = waitAfter(tries)
@@ -37,25 +38,29 @@ export function createKeeper({ load, store, make, check, now }) {
     const age = grant ? now() - grant.at : -1
     return age >= 0 && age < IDLE_MS && load()?.hash === grant.id
   }
+  // Whether another tab has set or removed the PIN since this record was read.
+  const moved = (record) => { const is = load(); return is === undefined || is?.hash !== record?.hash }
+  async function attempt(pin) {
+    const record = load()
+    if (!record) return { why: record === null ? 'none' : 'broken' }
+    if (!isPin(pin)) return { why: 'format' }
+    const left = wait()
+    if (left > 0) return { why: 'wait', wait: Math.ceil(left / 1000) }
+    let right
+    try { right = await check(pin, record) } catch { return { why: 'cannot' } }
+    if (moved(record)) return attempt(pin) // never write the old PIN back: only the new one counts
+    const is = load(), tries = right ? 0 : Math.max(is.tries ?? 0, missed) + 1
+    missed = tries
+    if (tries !== (is.tries ?? 0)) try { await store({ ...is, tries }); missed = 0 } catch { /* then it is only counted until a restart */ }
+    if (right) return { grant: grantFor(record) }
+    const next = wait()
+    return { why: 'wrong', ...(next ? { wait: Math.ceil(next / 1000) } : {}) }
+  }
   return {
     isOpen,
     touch(grant) { grant.at = now() },
     status() { const record = load(); return { set: record !== null, ...(record === undefined ? { broken: true } : {}) } },
-    unlock: (pin) => turn(async () => {
-      const record = load()
-      if (!record) return { why: record === null ? 'none' : 'broken' }
-      if (!isPin(pin)) return { why: 'format' }
-      const left = wait()
-      if (left > 0) return { why: 'wait', wait: Math.ceil(left / 1000) }
-      let right
-      try { right = await check(pin, record) } catch { return { why: 'cannot' } }
-      const tries = right ? 0 : Math.max(record.tries ?? 0, missed) + 1
-      missed = tries
-      if (tries !== (record.tries ?? 0)) try { await store({ ...record, tries }); missed = 0 } catch { /* then it is only counted until a restart */ }
-      if (right) return { grant: grantFor(record) }
-      const next = wait()
-      return { why: 'wrong', ...(next ? { wait: Math.ceil(next / 1000) } : {}) }
-    }),
+    unlock: (pin) => turn(() => attempt(pin)),
     // Sets, changes or (null) removes the PIN. Without a PIN anyone may set the first one.
     change: (pin, grant) => turn(async () => {
       const record = load()
@@ -64,9 +69,11 @@ export function createKeeper({ load, store, make, check, now }) {
       if (pin !== null && !isPin(pin)) return { why: 'format' }
       let next = null
       if (pin !== null) try { next = await make(pin) } catch { return { why: 'cannot' } }
-      try { await store(next) } catch { return { why: 'unsaved' } }
+      if (moved(record)) return { why: 'locked' }
+      let shaky = false
+      try { await store(next) } catch { if (moved(next)) return { why: 'unsaved' }; shaky = true }
       missed = 0
-      return { done: next ? 'set' : 'removed', grant: next && grantFor(next) }
+      return { done: next ? 'set' : 'removed', grant: next && grantFor(next), ...(shaky ? { why: 'shaky' } : {}) }
     }),
     settled: () => line,
   }
@@ -75,7 +82,7 @@ export function createKeeper({ load, store, make, check, now }) {
 // One connection's way in. act: does what a message asks. tell: answers this connection only.
 // changed: the PIN was set, changed or removed, so every connection should be told.
 export function createDoor(keeper, { act, tell, changed }) {
-  let grant = null
+  let grant = null, locks = 0 // locks: how often this page was locked, so a PIN still being checked then does not open it again
   const isOpen = () => keeper.isOpen(grant)
   function news(more) {
     if (!isOpen()) grant = null
@@ -92,12 +99,13 @@ export function createDoor(keeper, { act, tell, changed }) {
     // Call this now and then, so a page hears that its time is up.
     look() { if (grant && !isOpen()) news({ why: 'idle' }) },
     take(msg) {
-      if (msg?.t === 'unlock') return keeper.unlock(msg.pin).then((r) => { if (r.grant) grant = r.grant; news({ why: r.why, wait: r.wait }) })
-      if (msg?.t === 'lock') { grant = null; return news() }
+      const before = locks
+      if (msg?.t === 'unlock') return keeper.unlock(msg.pin).then((r) => { if (r.grant && before === locks) grant = r.grant; news({ why: r.why, wait: r.wait }) })
+      if (msg?.t === 'lock') { grant = null; locks++; return news() }
       if (msg?.t === 'pin') return keeper.change(msg.pin, grant).then((r) => {
         if (!r.done) return news({ why: r.why })
-        grant = r.grant
-        news({ why: r.done })
+        if (before === locks) grant = r.grant
+        news({ why: r.why ?? r.done })
         changed()
       })
       if (msg?.t === 'reset') return guarded(msg, ['reset'])

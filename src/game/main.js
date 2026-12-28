@@ -61,11 +61,13 @@ function showNova(n, say) {
 // on its own or, after a dropped connection, inside the whole state.
 function freed(w) {
   if (!(view === 'lab' && release && draft?.genome === release.genome && w.creatures.some((c) => c.genome === release.genome && !release.before.has(c.id)))) return false
-  keep(planet.id, draft, release.before, state.run)
+  keep(planet.id, draft, release.before, release.run)
   draft = release = null
   setView('surface')
   return true
 }
+const world = () => state.worlds[planet?.id] ?? { creatures: [], blocks: [] }
+// Without a base station this can be called at once, so all it needs stands above it.
 const link = connect((m) => {
   if (m.t === 'state') {
     Object.assign(state, { names: m.names, worlds: m.worlds, settings: m.settings, nova: m.nova, run: m.run ?? m.resets })
@@ -134,7 +136,6 @@ for (const kind of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventL
 
 // ---- Moving between galaxy, star system, planet and lab ---------------------------------
 const starName = (s) => state.names[s.id] ?? s.name
-const world = () => state.worlds[planet?.id] ?? { creatures: [], blocks: [] }
 
 // Each place hums its own notes: the galaxy, each star, each world and the lab.
 const moodSeed = () => (view === 'loading' ? null : view === 'galaxy' ? 0 : [...(view === 'system' ? here.id : view === 'lab' ? 'lab' : view === 'cell' ? 'cell' : planet.id)].reduce((n, c) => n + c.charCodeAt(0), 0))
@@ -286,7 +287,7 @@ function land() {
   })
 }
 $('back').onclick = () => {
-  if (view === 'cell') { lab = createLab(canvas); lab.show(draft.genome); setView('lab'); freed(world()) } else if (view === 'lab') { leave(planet.id, draft, release, state.run); draft = release = null; setView('surface') } else if (view === 'surface') through('#0d0a14', () => { chosen = planet; system.focus(orbitOf(planet)); setView('system') }); else if (!busy) { chosen = here; setView('galaxy') }
+  if (view === 'cell') { lab = createLab(canvas); lab.show(draft.genome); setView('lab'); freed(world()) } else if (view === 'lab') { leave(planet.id, draft, release); draft = release = null; setView('surface') } else if (view === 'surface') through('#0d0a14', () => { chosen = planet; system.focus(orbitOf(planet)); setView('system') }); else if (!busy) { chosen = here; setView('galaxy') }
 }
 
 // ---- Cards ------------------------------------------------------------------------------
@@ -441,7 +442,7 @@ function drawLab() {
         button('Next generation', 'yellow', () => { const family = evolve(draft.genome, env); setDraft(family[0].genome, family, draft.mixed); link.send({ t: 'event', kind: 'evolve' }) }),
         button('Set it free', 'red', () => {
           if (release?.genome === draft.genome && Date.now() - release.at < 2000) return // a double tap
-          release = { genome: draft.genome, before: new Set(world().creatures.map((c) => c.id)), at: Date.now() }
+          release = { genome: draft.genome, before: new Set(world().creatures.map((c) => c.id)), at: Date.now(), run: state.run }
           link.send({ t: 'life', world: planet.id, genome: draft.genome, parents: draft.mixed })
         })),
       el('h3', { textContent: 'Its DNA. Tap a letter to change it.' }),

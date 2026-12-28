@@ -528,13 +528,24 @@ test('leaving the lab keeps a creature that was set free but never answered, and
   const page = labs(t), draft = { genome: 'ACGT', mixed: true }
   let lab = await page()
   lab.restarted('a')
-  lab.leave('Mars', draft, null, 'a') // only thrown away
+  lab.leave('Mars', draft, null) // only thrown away
   assert.equal(lab.lost({}), null)
-  lab.leave('Mars', draft, { genome: 'TTTT', before: new Set() }, 'a') // changed since
+  lab.leave('Mars', draft, { genome: 'TTTT', before: new Set(), run: 'a' }) // changed since
   assert.equal(lab.lost({}), null)
-  lab.leave('Mars', draft, { genome: 'ACGT', before: new Set([1]) }, 'a')
+  lab.leave('Mars', draft, { genome: 'ACGT', before: new Set([1]), run: 'a' })
   lab = await page()
   lab.restarted('a')
   assert.equal(lab.lost({ Mars: { creatures: [{ id: 2, genome: 'ACGT' }] } }), null) // it did arrive after all
+  assert.deepEqual(lab.lost({}), draft)
+})
+
+test('a creature set free just before a start over is not offered in the adventure after it', async (t) => {
+  const page = labs(t), draft = { genome: 'ACGT', mixed: true }, release = { genome: 'ACGT', before: new Set(), run: 'a' }
+  const lab = await page()
+  lab.restarted('a')
+  lab.restarted('b') // someone started over while the lab was open
+  lab.leave('Mars', draft, release)
+  assert.equal(lab.lost({}), null)
+  lab.restarted('a') // that start over was lost before it was saved
   assert.deepEqual(lab.lost({}), draft)
 })

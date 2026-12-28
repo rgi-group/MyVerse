@@ -387,6 +387,10 @@ test('without a base station, a creature for an adventure this tab does not have
 
 // Two tabs without locks, where a tab can be made to read what was there before the other one's last save.
 function clash(t) {
+  // Newer versions of Node have locks of their own.
+  const locks = Object.getOwnPropertyDescriptor(navigator, 'locks')
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined })
+  t.after(() => { delete navigator.locks; if (locks) Object.defineProperty(navigator, 'locks', locks) })
   const { store, saved, disk } = browser()
   localStorage.removeItem = (k) => store.delete(k)
   const listeners = new Set(), get = localStorage.getItem
@@ -429,6 +433,21 @@ test('without locks, a change that was written over is also noticed at the next 
   a.send(block(3))
   assert.deepEqual(xs(saved()), [0, 2, 3])
   assert.equal(saved().worlds['sol:Moon'].creatures.length, 1)
+})
+
+test('without locks, a change is not made twice, however many others follow it, and a lost one is still put back', (t) => {
+  const { a, b, over, saved } = clash(t)
+  const life = () => saved().worlds['sol:Mars'].creatures.length
+  a.send({ t: 'life', world: 'sol:Mars', genome: randomGenome() })
+  for (let i = 0; i < 100; i++) a.send({ t: 'touch' })
+  b.send(block(0)) // a normal save, on top of all that
+  a.send({ t: 'active' })
+  assert.equal(life(), 1)
+  over({ t: 'life', world: 'sol:Mars', genome: randomGenome() }, block(1))
+  assert.equal(life(), 1) // overwritten
+  a.send({ t: 'active' })
+  assert.equal(life(), 2)
+  assert.deepEqual(xs(saved()), [0, 1])
 })
 
 test('without locks, a switch-off that was written over is put back, a start over is not', (t) => {

@@ -12,7 +12,8 @@ const slow = promisify(scrypt)
 const scramble = (pin, salt, cost) => slow(pin, salt, 32, { N: cost, r: 8, p: 1, maxmem: 64 * 2 ** 20 })
 const fits = (r) => r?.version === 1 && typeof r.salt === 'string' && typeof r.hash === 'string' && Buffer.from(r.hash, 'base64').length === 32 && Number.isInteger(r.cost)
 
-// write(file, text): returns once the text is safely on disk. syncFolder(file): once a removal is.
+// write(file, text, done): returns once the text is safely on disk. done: called when it has taken the old one's place,
+// which can still be followed by an error. syncFolder(file): returns once a removal is safely on disk.
 export async function openPin({ folder, write, syncFolder, log, now = () => performance.now() }) {
   const file = path.join(folder, PIN_FILE)
   let record = null
@@ -29,10 +30,11 @@ export async function openPin({ folder, write, syncFolder, log, now = () => perf
     load: () => record,
     async store(next) {
       try {
-        if (next) await write(file, JSON.stringify(next))
-        else { await unlink(file).catch((e) => { if (e.code !== 'ENOENT') throw e }); await syncFolder(file) }
+        // From the moment the file has changed, so has the PIN, also when the disk then fails to confirm it.
+        const done = () => { record = next }
+        if (next) await write(file, JSON.stringify(next), done)
+        else { await unlink(file).catch((e) => { if (e.code !== 'ENOENT') throw e }); done(); await syncFolder(file) }
       } catch (e) { log(`Could not save the grown-up PIN: ${e.message}`); throw e }
-      record = next
     },
     async make(pin) {
       const salt = randomBytes(16)

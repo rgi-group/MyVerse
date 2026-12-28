@@ -1,14 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, readFile, readdir, rm, mkdir, stat } from 'node:fs/promises'
+import fs, { mkdtemp, writeFile, readFile, readdir, rm, mkdir, stat } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
+import { syncBuiltinESMExports } from 'node:module'
 import { scryptSync } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { WebSocket } from 'ws'
 import { startServer } from '../server/index.mjs'
 import { PIN_FILE } from '../server/pin.mjs'
-import { IDLE_MS, split, isStop, waitAfter } from '../src/shared/lock.js'
+import { IDLE_MS, split, isStop, waitAfter, createKeeper } from '../src/shared/lock.js'
 import { browserKeeper, PIN_KEY } from '../src/shared/browserpin.js'
 import { connect as link } from '../src/shared/link.js'
 import { Universe } from '../src/shared/universe.js'
@@ -249,6 +250,90 @@ test('a PIN that cannot be saved is not set', async (t) => {
   assert.equal((await phone.ask({ t: 'reset' }, 'refused')).need, 'pin')
 })
 
+test('a PIN that has reached its file counts, also when the disk cannot confirm it', { skip: process.platform === 'win32' }, async (t) => {
+  const it = await boot(t), phone = await it.page(), tablet = await it.page(), file = path.join(it.dir, PIN_FILE)
+  const real = fs.open, swap = (f) => { fs.open = f; syncBuiltinESMExports() }
+  t.after(() => swap(real))
+  const bad = async (to, ...rest) => { if (String(to) === it.dir) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return real(to, ...rest) }
+  swap(bad)
+  assert.deepEqual(await phone.ask({ t: 'pin', pin: '4826' }), { t: 'lock', set: true, open: true, why: 'shaky' })
+  assert.ok(it.lines.some((l) => l.startsWith('Could not save the grown-up PIN')))
+  assert.equal(typeof JSON.parse(await readFile(file, 'utf8')).hash, 'string')
+  assert.deepEqual(await tablet.next((m) => m.t === 'lock'), { t: 'lock', set: true, open: false })
+  assert.equal((await tablet.ask({ t: 'pin', pin: '1111' })).why, 'locked') // nobody else can choose one now
+  assert.equal((await tablet.ask({ t: 'unlock', pin: '4826' })).open, true)
+  assert.deepEqual(await phone.ask({ t: 'pin', pin: null }), { t: 'lock', set: false, open: false, why: 'shaky' })
+  await assert.rejects(stat(file), { code: 'ENOENT' })
+  swap(real)
+  assert.equal((await phone.ask({ t: 'pin', pin: '9035' })).why, 'set')
+})
+
+test('locking is not undone by a PIN that was still being checked or saved', async (t) => {
+  const it = await boot(t), phone = await it.page()
+  phone.say({ t: 'pin', pin: '4826' })
+  assert.equal((await phone.ask({ t: 'lock' })).open, false)
+  assert.deepEqual(await phone.next((m) => m.t === 'lock'), { t: 'lock', set: true, open: false, why: 'set' }) // saved, but locked
+  phone.say({ t: 'unlock', pin: '4826' })
+  assert.equal((await phone.ask({ t: 'lock' })).open, false)
+  assert.equal((await phone.next((m) => m.t === 'lock')).open, false)
+  assert.equal((await phone.ask({ t: 'reset' }, 'refused')).need, 'unlock')
+  phone.say({ t: 'unlock', pin: '4826' })
+  phone.say({ t: 'lock' })
+  phone.say({ t: 'unlock', pin: '4826' }) // typed after locking, so this one does open it
+  assert.deepEqual([(await phone.next((m) => m.t === 'lock')).open, (await phone.next((m) => m.t === 'lock')).open, (await phone.next((m) => m.t === 'lock')).open], [false, false, true])
+})
+
+// Two tabs that share one stored PIN, without locks. A check or a new PIN waits when it is told to.
+function twoTabs() {
+  const shared = { record: null }, gate = { wait: null }
+  const keeper = () => createKeeper({
+    now: () => 1e6, load: () => shared.record, store: async (r) => { shared.record = r },
+    make: async (pin) => { await gate.wait; return { hash: `scrambled ${pin}`, tries: 0 } },
+    check: async (pin, r) => { await gate.wait; return r.hash === `scrambled ${pin}` },
+  })
+  const held = () => { let go; gate.wait = new Promise((ok) => { go = ok }); return () => { gate.wait = null; go() } }
+  return { shared, held, one: keeper(), two: keeper() }
+}
+const later = () => new Promise((ok) => setImmediate(ok))
+
+test('a slow check does not bring back a PIN that another tab has changed meanwhile', async () => {
+  for (const typed of ['1111', '4826', '9035']) {
+    const { shared, held, one, two } = twoTabs()
+    const { grant } = await two.change('4826', null)
+    await one.unlock('0000') // so that the right PIN has a count to write back
+    const go = held(), slow = one.unlock(typed)
+    await later()
+    shared.record = { hash: 'scrambled 9035', tries: 0 } // the other tab, done first
+    go()
+    const r = await slow
+    assert.equal(shared.record.hash, 'scrambled 9035', typed)
+    assert.equal(!!r.grant, typed === '9035', typed)
+    assert.equal(shared.record.tries, typed === '9035' ? 0 : 1)
+    assert.equal(two.isOpen(grant), false)
+  }
+})
+
+test('a wrong try is added to those another tab has counted meanwhile', async () => {
+  const { shared, held, one, two } = twoTabs()
+  await two.change('4826', null)
+  const go = held(), slow = one.unlock('0000')
+  await later()
+  shared.record = { ...shared.record, tries: 3 }
+  go()
+  await slow
+  assert.equal(shared.record.tries, 4)
+})
+
+test('a new PIN that is slow to scramble does not replace one another tab has set meanwhile', async () => {
+  const { shared, held, one } = twoTabs()
+  const go = held(), slow = one.change('1111', null)
+  await later()
+  shared.record = { hash: 'scrambled 9035', tries: 0 }
+  go()
+  assert.equal((await slow).why, 'locked')
+  assert.equal(shared.record.hash, 'scrambled 9035')
+})
+
 test('a message is split into what is always allowed and what needs the PIN', () => {
   assert.deepEqual(split({ t: 'settings', motion: false, roam: true, run: 3 }), { off: { t: 'settings', motion: false }, what: ['roam'], rest: { t: 'settings', roam: true, run: 3 } })
   assert.deepEqual(split({ t: 'settings', motion: 0 }).what, ['motion']) // only a real "false" is off
@@ -328,6 +413,24 @@ test('without a base station the lock also closes after a while, and wrong tries
   ms += 30e3
   assert.equal((await b.ask({ t: 'unlock', pin: '4826' })).open, true)
   assert.equal(JSON.parse(store.get(PIN_KEY)).tries, 0)
+})
+
+test('where the browser has locks, only one tab at a time works on the PIN', async (t) => {
+  browser()
+  const locks = Object.getOwnPropertyDescriptor(navigator, 'locks'), names = []
+  t.after(() => { delete navigator.locks; if (locks) Object.defineProperty(navigator, 'locks', locks) })
+  let line = Promise.resolve(), inside = 0, most = 0
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: (name, f) => {
+    names.push(name)
+    const mine = line.then(async () => { most = Math.max(most, ++inside); try { return await f() } finally { inside-- } })
+    line = mine.catch(() => {})
+    return mine
+  } } })
+  const one = browserKeeper(), two = browserKeeper()
+  const [first, second] = await Promise.all([one.change('4826', null), two.change('1111', null)])
+  assert.deepEqual([first.done, second.why, most], ['set', 'locked', 1])
+  assert.ok((await two.unlock('4826')).grant)
+  assert.deepEqual([...new Set(names)], [PIN_KEY])
 })
 
 test('a browser that cannot scramble or keep a PIN says so and stays locked', async (t) => {

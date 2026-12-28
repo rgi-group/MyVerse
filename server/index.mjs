@@ -40,11 +40,13 @@ const syncFolder = (file) => sync(path.dirname(file), 'r').catch((e) => { if (!c
 
 // Replaces a file so that a power cut leaves the old one or the new one, never half of one.
 // ready: runs once the contents are on disk and before they take the old file's place.
-async function replace(file, text, { ready, mode } = {}) {
+// done: runs once they have taken it. What fails after that no longer brings the old file back.
+async function replace(file, text, { ready, done, mode } = {}) {
   await writeFile(`${file}.tmp`, text, mode && { mode })
   await sync(`${file}.tmp`, 'r+') // first the contents, then the name
   await ready?.()
   await rename(`${file}.tmp`, file)
+  done?.()
   await syncFolder(file)
 }
 
@@ -62,8 +64,8 @@ async function makeFolder(folder, log) {
 
 // Removes the damaged saves that were set aside next to this save, and nothing else.
 // What goes wrong is only logged: the start over itself is already saved. Says whether all are gone.
-// upTo: only those set aside until then.
-async function sweep(file, log, upTo = Infinity) {
+// upTo: only those set aside until then. again: that it failed was logged before.
+async function sweep(file, log, upTo = Infinity, again = false) {
   const start = `${path.basename(file)}.damaged-`, folder = path.dirname(file)
   try {
     const copies = (await readdir(folder)).filter((f) => f.startsWith(start) && /^\d+$/.test(f.slice(start.length)) && Number(f.slice(start.length)) <= upTo)
@@ -73,7 +75,7 @@ async function sweep(file, log, upTo = Infinity) {
     if (failed) throw failed.reason
     log('Someone started over, so the damaged saves that were set aside are removed.')
     return true
-  } catch (e) { log(`Could not remove every damaged save that was set aside: ${e.message}`); return false }
+  } catch (e) { if (!again) log(`Could not remove every damaged save that was set aside: ${e.message}`); return false }
 }
 
 // Without a start over the damaged saves stay, as someone may want to repair one. Only the newest few, so they cannot fill the disk.
@@ -108,7 +110,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   // The robot may move only if a save says so. With no save, or one that does not say, a grown-up has to switch it on.
   for (const k of ['motion', 'roam']) universe.state.settings[k] = saved?.settings?.[k] === true
   // The clock never jumps, unlike the time of day, which a Raspberry Pi only learns some time after it starts.
-  const keeper = await openPin({ folder: path.dirname(file), write: (to, text) => replace(to, text, { mode: 0o600 }), syncFolder, log, now: clock })
+  const keeper = await openPin({ folder: path.dirname(file), write: (to, text, done) => replace(to, text, { mode: 0o600, done }), syncFolder, log, now: clock })
   const aside = `${file}.damaged-${Date.now()}`
 
   // save() resolves to whether everything so far is on disk.
@@ -117,12 +119,16 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   // tick counts every change. savedAt is the last one on disk, resetAt the last start over,
   // sweptAt the last start over after which the damaged saves were removed.
   let tick = 0, savedAt = 0, resetAt = 0, sweptAt = 0
+  let left = 0 // when the start over was whose damaged saves could not all be removed at this start. Later ones stay.
   let body, dirty = false, writing = Promise.resolve(true), healthy = true, owed = null, resets = 0, newest = 0, replaced = false
   let onDisk = structuredClone(universe.state.settings)
   // A removal that failed is tried again with every later save, and on its own when there is nothing to save.
-  const tidy = async () => { if (resetAt > sweptAt && resetAt <= savedAt) { const upTo = resetAt; if (await sweep(file, log)) sweptAt = upTo } }
+  const tidy = async () => {
+    if (resetAt > sweptAt && resetAt <= savedAt) { const upTo = resetAt; if (await sweep(file, log)) { sweptAt = upTo; left = 0 } }
+    else if (left && await sweep(file, log, left, true)) left = 0
+  }
   const save = () => {
-    if (!dirty) return resetAt > sweptAt ? (writing = writing.then(async (ok) => { await tidy(); return ok })) : writing
+    if (!dirty) return resetAt > sweptAt || left ? (writing = writing.then(async (ok) => { await tidy(); return ok })) : writing
     dirty = false
     const json = JSON.stringify(universe.state), settings = structuredClone(universe.state.settings), at = tick
     writing = writing.then(async () => {
@@ -303,7 +309,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   if (damaged) { dirty = true; tick++; await save() }
   else {
     // An earlier start over may have been stopped before it could remove these.
-    if (universe.state.erasedAt > 0) await sweep(file, log, universe.state.erasedAt)
+    const { erasedAt } = universe.state
+    if (erasedAt > 0 && !(await sweep(file, log, erasedAt))) left = erasedAt
     await trim(file, log)
   }
 

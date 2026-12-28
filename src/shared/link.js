@@ -17,6 +17,8 @@ export function connect(onMessage, { keeper = browserKeeper() } = {}) {
   let seen = null // the saved text our copy is based on
   let base = {} // how often each setting had been set in that text
   let recent = [] // without locks: what was saved here a moment ago, in case another tab overwrites it
+  const me = `t${Math.random().toString(36).slice(2)}` // this tab's name in the saved text
+  let count = 0 // how many times this tab has saved
   let unsaved = [] // what happened here since saving began to fail: [message, time]
   const withheld = new Set() // switched on here, but not saved yet, so not told to anyone
 
@@ -139,13 +141,13 @@ export function connect(onMessage, { keeper = browserKeeper() } = {}) {
     })
   }
 
-  // Without locks another tab can read before our save and write after it. Each save names the latest
-  // changes it holds, so what we saved a moment ago and is not named in a newer text was overwritten.
+  // Without locks another tab can read before our save and write after it. Each save tells for each tab
+  // up to which of its saves it holds, so what we saved after that a moment ago was overwritten.
   function slipped(text) {
     recent = recent.filter((r) => Date.now() - r.saved < RECENT_MS)
     if (!recent.length) return []
-    const holds = parse(text)?.recent ?? []
-    return recent.filter((r) => !holds.includes(r.id))
+    const holds = parse(text)?.receipts?.[me] ?? 0
+    return recent.filter((r) => r.n > holds)
   }
   // The browser tells the other tabs of every write, so the tab that lost out puts its changes back.
   function overwritten(e) {
@@ -163,7 +165,7 @@ export function connect(onMessage, { keeper = browserKeeper() } = {}) {
       if (failing || lost.length) news.push(local.snapshot())
     }
     if (obey()) news.push({ t: 'settings', settings: local.state.settings })
-    const names = local.state.recent ?? [] // a start over empties the state, but these still count
+    const { [me]: _, ...receipts } = local.state.receipts ?? {} // a start over empties the state, but these still count
     const before = { ...local.state.settings }
     // Copies, so the game never holds live references into the universe.
     const out = structuredClone([...news, ...(msg ? local.handle(msg, now) : [])])
@@ -184,8 +186,9 @@ export function connect(onMessage, { keeper = browserKeeper() } = {}) {
     }
     const done = msg ? [...unsaved, [msg, now]] : unsaved
     try {
-      const mine = globalThis.navigator?.locks ? [] : done.map(([m, at]) => ({ msg: m, at, was: base, saved: now, id: Math.random().toString(36).slice(2) }))
-      if (mine.length) local.state.recent = [...names, ...mine.map((r) => r.id)].slice(-64)
+      const mine = globalThis.navigator?.locks ? [] : done.map(([m, at]) => ({ msg: m, at, was: base, saved: now, n: count + 1 }))
+      // The tab that saved last comes last, so only tabs that are long gone are left out.
+      if (mine.length) local.state.receipts = Object.fromEntries([...Object.entries(receipts), [me, ++count]].slice(-64))
       const next = JSON.stringify(local.state)
       localStorage.setItem(KEY, next)
       seen = next

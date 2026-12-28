@@ -164,3 +164,55 @@ test('anyone can switch the robot off without the settings, and sees when that i
   assert.match(nodes['calm-note'].textContent, /stays still now/)
   assert.deepEqual([nodes.calm.hidden, nodes['calm-off'].hidden], [false, true])
 })
+
+test('the companion opens in a browser without a base station, which answers at once', async (t) => {
+  for (const [name, host] of [['no address', ''], ['no connection allowed', 'nova.local']]) await t.test(name, async (t) => {
+    const nodes = {}, store = new Map(), was = ['BroadcastChannel', 'WebSocket', 'localStorage'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)])
+    t.after(() => { for (const [k, d] of was) { delete globalThis[k]; if (d) Object.defineProperty(globalThis, k, d) } })
+    const set = (k, value) => Object.defineProperty(globalThis, k, { configurable: true, writable: true, value })
+    set('localStorage', { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) })
+    for (const k of ['BroadcastChannel', 'WebSocket']) set(k, class { constructor() { throw new Error('not here') } })
+    Object.assign(globalThis, {
+      location: { host, protocol: 'http:' }, addEventListener() {},
+      document: { getElementById: (id) => (nodes[id] ??= element()), createElement: element, addEventListener() {} },
+    })
+    await import(`../src/companion/main.js?page=${Math.random()}`)
+    assert.match(nodes.where.textContent, /this browser only/)
+    assert.equal(nodes.stage.textContent.startsWith('Nova the'), true)
+    assert.deepEqual([nodes.settings.hidden, nodes.unlock.hidden, nodes.calm.hidden], [true, false, true])
+    nodes.face.onclick() // and it can be used
+    assert.ok(store.has('myverse-v1'))
+  })
+})
+
+test('a switch-off that a restarted base station has lost is told as not saved', async () => {
+  const { nodes, hear, state, tap, shows, ws } = await companion()
+  tap('motion', false)
+  hear({ t: 'saved', ok: false, all: false, pending: { motion: false } })
+  ws().onopen()
+  hear(state()) // switched on again, as it was on disk
+  assert.equal(shows('motion'), 'on')
+  assert.match(nodes['motion-note'].textContent, /not saved.*set it again/)
+  tap('motion', false)
+  hear({ t: 'saved', ok: true, all: false, pending: { motion: false } })
+  hear(state({ settings: { ...state().settings, motion: false } })) // this time it was in time
+  assert.equal(nodes['motion-note'].textContent, 'Saved.')
+})
+
+test('the settings close at once with "Lock now" and when the connection is lost', async () => {
+  const { nodes, sent, hear, ws } = await companion()
+  const shown = () => [nodes.settings.hidden, nodes.ask.hidden, nodes.gate.hidden]
+  hear({ t: 'lock', set: true, open: true })
+  assert.deepEqual(shown(), [false, true, true])
+  nodes['pin-lock'].onclick()
+  assert.deepEqual(shown(), [true, false, false])
+  assert.deepEqual(sent.at(-1), { t: 'lock' })
+  hear({ t: 'lock', set: true, open: true })
+  nodes['pin-change'].onclick() // also in the middle of choosing a new PIN
+  const realTimeout = globalThis.setTimeout
+  globalThis.setTimeout = () => 0
+  try { ws().onclose() } finally { globalThis.setTimeout = realTimeout }
+  assert.deepEqual(shown(), [true, false, false])
+  assert.equal(nodes.choose.hidden, true)
+  assert.equal(nodes['calm-off'].hidden, false) // the robot can still be asked to stop
+})
