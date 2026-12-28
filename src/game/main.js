@@ -139,6 +139,7 @@ const world = () => state.worlds[planet?.id] ?? { creatures: [], blocks: [] }
 // Each place hums its own notes: the galaxy, each star, each world and the lab.
 const moodSeed = () => (view === 'loading' ? null : view === 'galaxy' ? 0 : [...(view === 'system' ? here.id : view === 'lab' ? 'lab' : view === 'cell' ? 'cell' : planet.id)].reduce((n, c) => n + c.charCodeAt(0), 0))
 function setView(next) {
+  waiting = null // going somewhere else drops a flight or landing that was still waiting
   view = next
   document.body.dataset.view = next
   galaxy.controls.enabled = next === 'galaxy'
