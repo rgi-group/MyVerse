@@ -46,6 +46,7 @@
     <p class="small">Anyone may switch the robot off.</p>
     <button id="calm-off" class="red">Switch the robot off</button>
     <p id="calm-note" role="status"></p>
+    <p id="calm-stop" role="status"></p>
   </section>
   <section id="roam" hidden>
     <h2>Drive Nova</h2>
@@ -72,6 +73,7 @@
     <p class="small" id="motion-note" role="status"></p>
     <label class="on"><input id="roam-on" type="checkbox">Robot may drive around (clear the floor and stay nearby)</label>
     <p class="small" id="roam-on-note" role="status"></p>
+    <p class="small">If Nova asks to be switched off and on: the power button also cuts off the base station inside Nova, without shutting it down. The game and this page stop, and come back about a minute after Nova is on again. If you can, shut the base station down first with <code>sudo poweroff</code>.</p>
     <label>Nova gets sleepy after<select id="playMinutes"><option value="0">No limit</option><option value="20">20 minutes a day</option><option value="30">30 minutes a day</option><option value="45">45 minutes a day</option><option value="60">1 hour a day</option></select></label>
     <p class="small" id="where"></p>
     <button id="reset">Start over</button>

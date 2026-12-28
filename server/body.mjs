@@ -4,6 +4,8 @@ import { spawn } from 'node:child_process'
 import { STOPS } from '../src/shared/stops.js'
 
 export const MOODS = ['happy', 'curious', 'wow', 'love', 'think', 'sleepy']
+const BEAT_MS = 150, TAG_MS = 500
+const WAITS = new Set([null, 'near', 'tag']) // following goes on by itself after these. Every other stop ends it
 
 export async function createBody({ path, speech, log, onTouch, onStatus, onEvent = () => {}, Serial, tag }) {
   let port = null, ready = false, closed = false, retry = null, talking = null, talkTimer = null, motion = false, roam = false, following = false, halt = null, heard = null, reason = null
@@ -29,7 +31,7 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
   // The Arduino has already stopped the wheels by itself. "why" is null once all is well again.
   // It repeats itself, so only news is passed on.
   function stopped(why) {
-    const ends = following && why !== null && why !== 'near' // waiting for someone to step aside is fine
+    const ends = following && !WAITS.has(why)
     if (ends) stop()
     if (!ends && why === reason) return
     reason = why
@@ -66,9 +68,10 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
     })
   }
   open()
-  // The Arduino stops moving unless it is told "E 1" at least every 5 seconds. Repeating the
-  // setting also means that one lost line cannot leave the motors on after "motion off".
-  const beat = setInterval(allow, 2000)
+  // The heartbeat: half a second without "E 1" and the Arduino stops everything that moves. This sends one
+  // often enough that one or two may get lost, and past the queue, so nothing holds it up: it takes only 4 ms.
+  // "E 0" is repeated too, so one lost line cannot leave the motors on.
+  const beats = [setInterval(() => { if (motion && ready) port.write('E 1\n') }, BEAT_MS), setInterval(() => { if (!motion) allow() }, 2000)]
 
   // Wheels. Each "W left right" (-100 to 100) keeps them turning for half a second at most,
   // here and again in the Arduino, so a dropped phone or a lost line stops the robot.
@@ -82,10 +85,20 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
     send(`W ${l} ${r}`)
     if (l || r) halt = setTimeout(() => send('W 0 0'), 500)
   }
-  function stop() {
-    clearTimeout(halt); clearTimeout(heard)
+  function endFollow() {
+    clearTimeout(heard)
     following = false
+    if (reason === 'tag') { reason = null; onEvent(null) }
+  }
+  function stop() {
+    clearTimeout(halt)
+    endFollow()
     send('W 0 0')
+  }
+  // Following only ever acts on where the tag is now. With no newer reading in time, it stops and waits.
+  function expectTag(age = 0) {
+    clearTimeout(heard)
+    heard = setTimeout(() => { clearTimeout(halt); send('W 0 0'); if (reason === null) stopped('tag') }, TAG_MS - age)
   }
 
   function hush() {
@@ -118,7 +131,7 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
     },
     // From the app's joystick: x is the turn, y is forward, each from -1 to 1. Steering by hand ends following.
     drive(x, y) {
-      following = false
+      endFollow()
       wheels(clamp(y, 1) + clamp(x, 1) * 0.6, clamp(y, 1) - clamp(x, 1) * 0.6)
     },
     stop,
@@ -128,21 +141,23 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
     reason: () => reason,
     follow(on) {
       following = !!on && !!tag && motion && roam
-      if (!following) stop()
+      if (following) expectTag()
+      else stop()
       return following
     },
-    // Where the tag is: bearing in degrees (0 ahead, positive to the right) and distance in metres.
-    seen(bearing, metres) {
-      if (!following) return
-      clearTimeout(heard)
-      heard = setTimeout(() => send('W 0 0'), 1000) // tag out of range: wait where we are
+    // Where the tag is: bearing in degrees (0 ahead, positive to the right), distance in metres, and how many
+    // milliseconds ago it was measured. The reader works out the bearing from its two radios, 70 mm apart.
+    seen(bearing, metres, age = 0) {
+      if (!following || !(age >= 0 && age < TAG_MS)) return // too old to act on
+      expectTag(age)
+      if (reason === 'tag') stopped(null)
       const turn = clamp(bearing / 60, 1), go = metres > 1.5 ? 0.8 : metres > 0.8 ? 0.4 : 0 // stay an arm's length away
       wheels(go + turn * 0.5, go - turn * 0.5)
     },
     close() {
       closed = true
       clearTimeout(halt); clearTimeout(heard)
-      clearInterval(beat); clearTimeout(retry)
+      beats.forEach(clearInterval); clearTimeout(retry)
       hush()
       clearTimeout(gap)
       if (ready) for (const line of waiting.values()) port.write(`${line}\n`)

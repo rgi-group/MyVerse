@@ -10,7 +10,7 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { Universe } from '../src/shared/universe.js'
-import { STOPS } from '../src/shared/stops.js'
+import { STOPS, NEEDS_POWER_OFF } from '../src/shared/stops.js'
 import { createDoor, isStop } from '../src/shared/lock.js'
 import { createBody } from './body.mjs'
 import { openPin } from './pin.mjs'
@@ -251,7 +251,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   function stopNews(why) {
     broadcast(roamNews())
     const { settings } = universe.state
-    if (!why || !settings.roam || !settings.motion || (why === told && Date.now() - toldAt < 15000)) return
+    // With driving off, only a stop that also keeps the head, ears and tail still is worth saying.
+    if (!why || !settings.motion || !(settings.roam || NEEDS_POWER_OFF.has(why)) || (why === told && Date.now() - toldAt < 15000)) return
     told = why; toldAt = Date.now()
     const m = universe.nova({ say: STOPS[why], mood: universe.state.brain.mood })
     broadcast(m)

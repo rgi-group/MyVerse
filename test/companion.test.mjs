@@ -165,6 +165,20 @@ test('anyone can switch the robot off without the settings, and sees when that i
   assert.deepEqual([nodes.calm.hidden, nodes['calm-off'].hidden], [false, true])
 })
 
+test('the companion says to switch Nova off and on, with driving on and with only the head, ears and tail on', async () => {
+  const { nodes, hear, state } = await companion()
+  const shown = () => [nodes['roam-stop'].textContent, nodes['calm-stop'].textContent].map((s) => /switch me off with my power button/.test(s))
+  hear({ t: 'body', connected: true })
+  hear({ t: 'roam', following: false, canFollow: false, stop: 'tilt' })
+  assert.equal(nodes.roam.hidden, true)
+  assert.equal(shown()[1], true)
+  hear(state({ settings: { ...state().settings, roam: true } }))
+  assert.equal(nodes.roam.hidden, false)
+  assert.deepEqual(shown(), [true, false]) // once is enough
+  hear({ t: 'roam', following: false, canFollow: false, stop: null })
+  assert.deepEqual(shown(), [false, false])
+})
+
 test('the companion opens in a browser without a base station, which answers at once', async (t) => {
   for (const [name, host] of [['no address', ''], ['no connection allowed', 'nova.local']]) await t.test(name, async (t) => {
     const nodes = {}, store = new Map(), was = ['BroadcastChannel', 'WebSocket', 'localStorage'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)])

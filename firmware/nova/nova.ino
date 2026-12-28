@@ -3,7 +3,13 @@
 // Wiring, pins and the serial protocol are in docs/robot.md.
 //
 // Everything that keeps Nova from falling or pushing is decided here, so it still works
-// if the Raspberry Pi hangs. A sensor that stops answering counts as danger.
+// if the Raspberry Pi hangs. A sensor that stops answering counts as danger. If this sketch itself hangs,
+// the watchdog restarts the board, which lets go of the wheels. That needs the new (Optiboot) bootloader.
+// A heartbeat on pin A2 also keeps the motor driver and the servo power switched on, through a small pump and
+// a tilt switch. When it stops for any reason, both lose their enable signal without help from this sketch.
+//
+// After a tip, a stuck wheel, a sensor fault or a restart like that, wheels and servos stay off until Nova is
+// switched off and on again with its power button. Putting Nova back on the floor is not enough.
 //
 // The servos hang off a PCA9685 because the LED library switches interrupts off
 // while it draws, which makes servos driven by the Arduino itself twitch.
@@ -16,22 +22,31 @@
 const uint8_t PIN_LEDS = 6, PIN_SERVO_OFF = 7, LEDS = 2;
 const uint8_t PIN_WHEEL[4] = {9, 10, 3, 11}; // left IN1, IN2, right IN1, IN2: all PWM, and not on the clock's timer
 const uint8_t PIN_SENSE[2] = {A6, A7};     // left, right: motor current, as the voltage over 0.33 ohm at AISEN / BISEN
+const uint8_t PIN_BEAT = A2, PIN_LINE = A3; // the heartbeat, and the line it keeps up: high means power is allowed
 const uint8_t BRIGHTNESS = 60;             // of 255: gentle on eyes, and keeps LED current low
-const unsigned long PERMIT_MS = 5000;      // each "E 1" allows movement for this long
+const unsigned long PERMIT_MS = 500;       // each "E 1" allows movement for this long. The Pi sends one every 150 ms
+const unsigned long SETTLE_MS = 1000;      // after a start the sensors get this long to begin. Nothing moves until they have
+const unsigned long BRAKE_MS = 300;        // wheels that may not turn are braked this long, then get no power at all
+const uint8_t PULSE_MS = 10;               // half of a 20 ms round, so A2 is a 50 Hz square wave: 100 changes a second
+const unsigned long LINE_MS = 500;         // the line gets this long to come up once the heartbeat starts
+const uint8_t LINE_TICKS = 5;              // low for 0.1 s is down. Shorter gaps are the ball in the tilt switch rattling
+const uint8_t HUNG = 150;                  // about 0.15 s with no finished round of loop(): it hung. The watchdog waits 0.25 s
 const unsigned long REST_MS = 20000;       // then the servos let go, so one held still by a hand cannot heat up for long
 
 // Wheels. Speeds are -100 to 100, as in "W left right".
 const unsigned long WHEEL_MS = 500;        // each "W" turns the wheels for this long at most
 const uint8_t WHEEL_LOW = 40;              // of 255: just too weak to turn a wheel, so small speeds are not lost
-const uint8_t WHEEL_TOP = 230;             // of 255: about 0.3 m/s with 1:100 motors and 50 mm wheels
+const uint8_t WHEEL_TOP = 230;             // of 255: about 0.3 m/s with 1:100 motors and 50 mm wheels, a little less with the drag of the glides
 const uint8_t SPEED_UP = 3, SLOW_DOWN = 6; // most change per 20 ms tick, so it never jerks
-const int TURN_TOP = 60;                   // most difference between the wheels: about 100 degrees a second
-const int STUCK = 107;                     // about 0.35 A, in steps of 1.07 mV. Set it in the bench test
-const uint8_t STUCK_TICKS = 25;            // 0.5 s
-const unsigned long STALL_MS = 3000;       // both motors rest this long after one was stuck
+const int TURN_TOP = 60;                   // most difference between the wheels: about 100 degrees a second, a little less on the glides
+// A stuck wheel is known by its motor current alone: nothing measures whether a wheel really turns.
+const int STUCK = 107;                     // about 0.35 A, in steps of 1.07 mV, from speed 60 up. Set it in the bench test
+const int STUCK_LOW = 50;                  // about 0.16 A: a weakly driven motor draws less when stuck, so its limit is lower, down to this
+const unsigned long STUCK_MS = 300;        // this long over the limit stops everything
 
 // Distances in millimetres.
 const uint16_t NEAR_MM = 250, SLOW_MM = 500;
+// The front ones look out 34 mm above the floor, 30 mm either side of the middle.
 // Floor further away than this is an edge. The stair sensors sit about 14 mm up. Set it in the bench test:
 // well above the highest reading on a flat floor, and never above 60.
 const uint16_t DROP_MM = 35;
@@ -49,13 +64,21 @@ const char *const NAMES[MOODS] = {"happy", "curious", "wow", "love", "think", "s
 const uint8_t EYES[MOODS][3] = {{255, 170, 40}, {60, 200, 190}, {255, 230, 120}, {255, 70, 90}, {90, 140, 255}, {40, 25, 10}};
 
 // Why the wheels were stopped. When several are true, the later one is reported.
-enum Stop { NONE, NEAR, FAULT, STAIR, STALL, TILTED };
-const char *const STOPS[] = {"ok", "near", "fault", "stair", "stall", "tilt"};
+// From RESTART on, they last until the power is switched off and on.
+enum Stop { NONE, NEAR, LINK, STAIR, RESTART, POWER, FAULT, STALL, TILTED, STOP_KINDS };
+const char *const STOPS[STOP_KINDS] = {"ok", "near", "link", "stair", "restart", "power", "fault", "stall", "tilt"};
+
+// This memory is not cleared at start-up, so it outlives a restart and a short dip in the power, but not
+// a real loss of power. That is what makes switching off and on the one way to clear a stop.
+// The bootloader hides why the board restarted, so what loop() was doing is kept here instead.
+struct Kept { uint16_t mark; uint8_t stop, check, live; volatile uint8_t late; };
+Kept kept __attribute__((section(".noinit")));
+const uint16_t MARK = 0xA35C;
 
 // The distance sensors all start at the same address, so they are switched on one by one and given their own.
 enum { AHEAD_L, AHEAD_R, BEHIND, FRONT_L, FRONT_R, BACK_L, BACK_R, RANGERS };
 const uint8_t PIN_WAKE[RANGERS] = {2, 4, A1, 5, 8, 12, A0}; // from FRONT_L on they look down
-const uint8_t RANGER = 0x29, RANGER_FIRST = 0x30, TILT_SENSOR = 0x68;
+const uint8_t RANGER = 0x29, RANGER_FIRST = 0x30, TILT_SENSOR = 0x68, SERVO_BOARD = 0x40;
 // Start-up values for the VL53L1X, registers 0x2D to 0x87: the maker's defaults, as listed in Adafruit's
 // MIT-licensed VL53L1X driver, set here to short range (1.3 m) and 33 ms a reading.
 const uint8_t RANGER_SETUP[] PROGMEM = {
@@ -66,7 +89,7 @@ const uint8_t RANGER_SETUP[] PROGMEM = {
   0x00, 0x0F, 0x89, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x07, 0x05, 0x06, 0x06, 0x00,
   0x00, 0x02, 0xC7, 0xFF, 0x9B, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00};
 
-Adafruit_PWMServoDriver servos(0x40);
+Adafruit_PWMServoDriver servos(SERVO_BOARD);
 Adafruit_NeoPixel leds(LEDS, PIN_LEDS, NEO_GRB + NEO_KHZ800);
 
 Mood mood = HAPPY;
@@ -75,12 +98,24 @@ float now_deg[SERVOS] = {90, 90, 90, 90, 90};
 unsigned long allowed = 0, tick = 0, stirred = 0, rolled = 0;
 int8_t want_l = 0, want_r = 0, now_l = 0, now_r = 0;
 uint16_t range[RANGERS];
-unsigned long heard[RANGERS], levelled = 0, stalled = 0;
+unsigned long heard[RANGERS], levelled = 0;
 uint8_t drop[RANGERS], tipped = 0;
-bool stall = false, tilted = false;
+unsigned long started = 0;
+Stop latched = NONE;                       // nothing in this sketch ever clears it
+bool trouble = false;                      // something on the sensor wires failed in this round
+bool alive = false, owed = false;          // the heartbeat may beat, and its pulse is still high
+uint8_t low = LINE_TICKS;                  // rounds in a row in which the line was low
+unsigned long still = 0;                   // when the heartbeat last did not beat
 char line[24];
 uint8_t len = 0;
 bool overflow = false;
+
+// Runs before everything else. After a watchdog restart the watchdog may still be on, and set very short.
+void early() __attribute__((naked, used, section(".init3")));
+void early() { MCUSR = 0; wdt_disable(); }
+
+// Counts milliseconds since loop() last finished a round, for the next start to find.
+ISR(TIMER0_COMPA_vect) { if (kept.late < 255) kept.late++; }
 
 void relax() {
   digitalWrite(PIN_SERVO_OFF, HIGH);       // PCA9685 OE is active low
@@ -98,10 +133,12 @@ void drive(uint8_t i, float target) {
 bool put(uint8_t at, uint16_t reg, uint8_t v) {
   Wire.beginTransmission(at);
   Wire.write(reg >> 8); Wire.write(reg & 255); Wire.write(v);
-  return Wire.endTransmission() == 0;
+  const bool ok = Wire.endTransmission() == 0;
+  if (!ok) trouble = true;
+  return ok;
 }
 bool take(uint8_t at, uint8_t n, uint8_t *into) {
-  if (Wire.endTransmission() || Wire.requestFrom(at, n) != n) return false;
+  if (Wire.endTransmission() || Wire.requestFrom(at, n) != n) { trouble = true; return false; }
   for (uint8_t i = 0; i < n; i++) into[i] = Wire.read();
   return true;
 }
@@ -142,8 +179,19 @@ void wakeRanger(uint8_t i) {
   put(at, 0x87, 0x40);
 }
 
+// Holds everything still until the power is switched off and on. Kept through a restart.
+void latch(Stop why) {
+  if (why > latched) latched = why;
+  kept.stop = latched;
+  kept.check = ~latched;
+}
+
 void look(unsigned long t) {
   uint8_t b[15];
+  trouble = Wire.getWireTimeoutFlag();     // the servo board shares these wires
+  Wire.clearWireTimeoutFlag();
+  Wire.beginTransmission(SERVO_BOARD);     // only asks whether it is there
+  if (Wire.endTransmission()) trouble = true;
   for (uint8_t i = 0; i < RANGERS; i++) {
     const uint8_t at = RANGER_FIRST + i;
     if (i >= FRONT_L) {
@@ -162,6 +210,8 @@ void look(unsigned long t) {
     range[i] = how == 9 || how == 8 || how == 6 ? (uint16_t)b[13] << 8 | b[14] : 9999;
     heard[i] = t;
   }
+  // The tilt sensor lies flat near the front edge. Only how far "up" has moved is used,
+  // so neither where it sits nor which way its arrows point along the floor matters.
   Wire.beginTransmission(TILT_SENSOR);
   Wire.write(0x3B);
   bool over = false;
@@ -173,8 +223,7 @@ void look(unsigned long t) {
   // No floor under any corner means it was picked up.
   if (over || (drop[FRONT_L] && drop[FRONT_R] && drop[BACK_L] && drop[BACK_R])) tipped = min(tipped + 5, 25);
   else if (tipped) tipped--;
-  if (tipped == 25) tilted = true;         // 0.1 s, so a bump does not count
-  if (!tipped) tilted = false;             // half a second back on the floor
+  if (tipped == 25) latch(TILTED);         // 0.1 s, so a bump does not count
 }
 
 bool blind(unsigned long t) {
@@ -184,9 +233,14 @@ bool blind(unsigned long t) {
 
 // --- Wheels ---
 
+int strength(int v) { return v ? WHEEL_LOW + (long)(WHEEL_TOP - WHEEL_LOW) * abs(v) / 100 : 0; }
+
+// All four inputs low: no power and no brake.
+void wheelsOff() { for (uint8_t i = 0; i < 4; i++) digitalWrite(PIN_WHEEL[i], LOW); }
+
 // Slow decay: one input stays high and the other is pulsed. Both high is a brake.
 void wheel(uint8_t i, int v) {
-  const int duty = v ? WHEEL_LOW + (long)(WHEEL_TOP - WHEEL_LOW) * abs(v) / 100 : 0;
+  const int duty = strength(v);
   analogWrite(PIN_WHEEL[i * 2 + (v < 0)], 255);
   analogWrite(PIN_WHEEL[i * 2 + (v >= 0)], 255 - duty);
 }
@@ -194,7 +248,8 @@ void wheel(uint8_t i, int v) {
 // A stuck motor draws far more current. The current flows through the resistor only while the
 // pulse is on, so this takes the highest of many quick looks over one whole pulse (2 ms).
 void feelWheels(unsigned long t) {
-  static uint8_t stuck[2] = {0, 0};
+  static unsigned long since[2];
+  static bool over[2];
   int most[2] = {0, 0};
   if (now_l || now_r) {
     const unsigned long start = micros();
@@ -204,10 +259,11 @@ void feelWheels(unsigned long t) {
     }
   }
   for (uint8_t i = 0; i < 2; i++) {
-    stuck[i] = most[i] > STUCK ? stuck[i] + 1 : 0;
-    if (stuck[i] >= STUCK_TICKS) { stall = true; stalled = t; stuck[i] = 0; }
+    const int limit = constrain((int)((long)STUCK * strength(i ? now_r : now_l) / strength(60)), STUCK_LOW, STUCK);
+    if (most[i] <= limit) { over[i] = false; continue; }
+    if (!over[i]) { over[i] = true; since[i] = t; }
+    if (t - since[i] >= STUCK_MS) { latch(STALL); over[i] = false; }
   }
-  if (stall && t - stalled > STALL_MS) stall = false;
 }
 
 int8_t ease(int now, int want) {
@@ -237,14 +293,24 @@ void guard(int &l, int &r, bool off, bool close, bool behind) {
 
 // Works out what the wheels may do, does it, and returns why they were held back.
 Stop roll(unsigned long t) {
-  const bool may = enabled && t - allowed < PERMIT_MS;
+  static unsigned long turned = 0;
+  const bool heardPi = t - allowed < PERMIT_MS, lost = trouble || blind(t);
+  if (lost && t - started > SETTLE_MS) latch(FAULT);
+  // The line can only be up while the heartbeat beats. Down all the same: the tilt switch is open, or a wire is off.
+  if (digitalRead(PIN_LINE) == HIGH) low = 0; else if (low < LINE_TICKS) low++;
+  if (alive && t - still > LINE_MS && low >= LINE_TICKS) latch(POWER);
+  // The heartbeat beats only while moving is allowed. With moving off, wheels and servos have no power at all.
+  alive = enabled && heardPi && latched == NONE && !lost;
+  if (!alive) still = t;
+  const bool may = alive && low < LINE_TICKS;
+  const bool cut = enabled && !heardPi && (now_l || now_r); // the Pi went quiet while driving
   int l = 0, r = 0;
   if (may && t - rolled < WHEEL_MS) { l = want_l; r = want_r; }
 
   const int mid = (l + r) / 2, half = constrain((l - r) / 2, -TURN_TOP / 2, TURN_TOP / 2);
   const uint16_t ahead = min(range[AHEAD_L], range[AHEAD_R]);
   const bool close = ahead < NEAR_MM, behind = range[BEHIND] < NEAR_MM;
-  const bool lost = blind(t), off = !may || lost || stall || tilted;
+  const bool off = !may;
   int go = mid;
   if (ahead < SLOW_MM) go = min(go, SLOW_TOP);
   if (range[BEHIND] < SLOW_MM) go = max(go, -SLOW_TOP);
@@ -257,13 +323,16 @@ Stop roll(unsigned long t) {
   const bool was_fwd = was > 0, was_back = was < 0;
   int a = ease(now_l, l), b = ease(now_r, r);
   guard(a, b, off, close, behind);
+  if (now_l || now_r) turned = t;
   now_l = a; now_r = b;
-  wheel(0, now_l); wheel(1, now_r);
+  // A stuck wheel gets no brake either, so whatever caught in it can be pulled out.
+  if (latched == STALL || (off && t - turned > BRAKE_MS)) wheelsOff();
+  else { wheel(0, now_l); wheel(1, now_r); }
 
-  if (tilted) return TILTED;
-  if (stall) return STALL;
+  if (latched != NONE) return latched;
+  if (lost) return NONE;                   // still starting, and off
   if (drop[FRONT_L] || drop[FRONT_R] || drop[BACK_L] || drop[BACK_R]) return STAIR;
-  if (lost) return FAULT;
+  if (cut) return LINK;
   // Something in the way counts whether it blocks the wish or brakes wheels that were still turning.
   return (close && (mid > 0 || was_fwd)) || (behind && (mid < 0 || was_back)) ? NEAR : NONE;
 }
@@ -271,7 +340,7 @@ Stop roll(unsigned long t) {
 void tell(Stop why) { Serial.print(F("X ")); Serial.println(STOPS[why]); }
 
 // Tells the Pi why it stopped, again every 2 seconds in case a line is lost, and "ok" once it has been
-// fine for 2 seconds. After a stall only turning wheels count as fine.
+// fine for 2 seconds.
 void report(Stop why) {
   static Stop told = NONE, last = NONE, due = NONE;
   static uint8_t wait = 0, again = 0, quiet = 0;
@@ -284,7 +353,7 @@ void report(Stop why) {
   last = why;
   if (due != NONE && !--wait) { tell(due); told = due; due = NONE; again = 100; }
   if (why != NONE || due != NONE) quiet = 0;
-  else if (told != NONE && (told != STALL || now_l || now_r) && ++quiet >= 100) { tell(NONE); told = NONE; quiet = 0; }
+  else if (told != NONE && ++quiet >= 100) { tell(NONE); told = NONE; quiet = 0; }
 }
 
 void command(char *s) {
@@ -299,7 +368,7 @@ void command(char *s) {
     rolled = millis();
   }
   else if (s[0] == 'E' && s[1] == ' ') {
-    enabled = s[2] == '1';
+    enabled = !strcmp(s + 2, "1");         // anything else, also half a line, means off
     allowed = millis();
   }
 }
@@ -318,7 +387,7 @@ void readSerial() {
 }
 
 void move(unsigned long t) {
-  if (!enabled || t - allowed > PERMIT_MS || t - stirred > REST_MS) {
+  if (!alive || low >= LINE_TICKS || t - stirred > REST_MS) {
     if (!relaxed) relax();
     return;
   }
@@ -351,19 +420,36 @@ void light(unsigned long t) {
   leds.show();
 }
 
+// What the last run left behind, if the power stayed on. A plain restart while nothing was allowed to move
+// is no fault: the Pi causes one each time it opens the serial port.
+void remember() {
+  if (kept.mark == MARK) {
+    const bool sound = kept.check == (uint8_t)~kept.stop && kept.stop < STOP_KINDS;
+    if (!sound || kept.live || kept.late >= HUNG) latched = RESTART;
+    if (sound && kept.stop > latched) latched = (Stop)kept.stop;
+  }
+  latch(latched);
+  kept.live = 0;
+  kept.late = 0;
+  kept.mark = MARK;
+}
+
 void setup() {
-  wdt_disable();
-  pinMode(PIN_SERVO_OFF, OUTPUT);
-  relax();                                 // servos stay limp until the Pi says otherwise
+  wheelsOff();                             // first of all, and low before they are outputs
   for (uint8_t i = 0; i < 4; i++) pinMode(PIN_WHEEL[i], OUTPUT);
-  wheel(0, 0); wheel(1, 0);
+  relax();                                 // servos stay limp until the Pi says otherwise
+  pinMode(PIN_SERVO_OFF, OUTPUT);
+  digitalWrite(PIN_BEAT, LOW);
+  pinMode(PIN_BEAT, OUTPUT);
+  pinMode(PIN_LINE, INPUT);
+  remember();
   analogReference(INTERNAL);               // 1.1 V, because the current readings are small
   for (uint8_t i = 0; i < RANGERS; i++) { pinMode(PIN_WAKE[i], OUTPUT); digitalWrite(PIN_WAKE[i], LOW); }
   Serial.begin(9600);
   Wire.begin();
-  Wire.setClock(400000);
-  Wire.setWireTimeout(3000, true);         // a loose wire must not freeze the sketch
+  Wire.setWireTimeout(3000, true);         // a loose or stuck wire must not freeze the sketch
   servos.begin();
+  Wire.setClock(400000);                   // after servos.begin(), which starts the bus again at its slow speed
   servos.setOscillatorFrequency(25000000);
   servos.setPWMFreq(50);
   for (uint8_t i = 0; i < RANGERS; i++) wakeRanger(i);
@@ -372,14 +458,17 @@ void setup() {
   Wire.endTransmission();
   leds.begin();
   leds.setBrightness(BRIGHTNESS);
-  wdt_enable(WDTO_1S);
   Serial.println(F("R"));
+  started = still = millis();
+  OCR0A = 128;                             // the clock's timer, halfway between two of its own ticks
+  TIMSK0 |= _BV(OCIE0A);
+  wdt_enable(WDTO_250MS);
 }
 
 void loop() {
-  wdt_reset();
   readSerial();
   unsigned long t = millis();
+  if (owed && t - tick >= PULSE_MS) { digitalWrite(PIN_BEAT, LOW); owed = false; }
   if (t - tick < 20) return;
   tick = t;
   look(t);
@@ -388,4 +477,12 @@ void loop() {
   move(t);
   static uint8_t frame = 0;
   if (++frame % 3 == 0) light(t);          // about 17 frames a second
+  // Only a whole round counts as alive, so a stopped clock is caught too.
+  kept.live = enabled && t - allowed < PERMIT_MS;
+  kept.late = 0;
+  // Each healthy round earns one pulse, so a sketch that hangs anywhere leaves the pin still.
+  // Never move this to a timer or PWM: those go on when the sketch does not.
+  owed = alive;
+  digitalWrite(PIN_BEAT, alive ? HIGH : LOW);
+  wdt_reset();
 }

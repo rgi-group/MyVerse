@@ -32,7 +32,7 @@ Open the addresses it prints: the game on a tablet or computer, the companion on
 
 ## Put it in the robot
 
-See [docs/robot.md](docs/robot.md) for parts, wiring, the Raspberry Pi set-up, the Arduino sketch and the safety tests to do first. The body has not been built or tested yet.
+See [docs/robot.md](docs/robot.md) for parts, wiring, the Raspberry Pi set-up, the Arduino sketch and the safety tests to do first. The body has not been built or tested yet. Tie long hair back when playing on the floor near it.
 
 ## What is real and what is imagined
 

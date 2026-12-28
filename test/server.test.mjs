@@ -10,6 +10,7 @@ import path from 'node:path'
 import { WebSocket } from 'ws'
 import { startServer } from '../server/index.mjs'
 import { createBody } from '../server/body.mjs'
+import { STOPS, NEEDS_POWER_OFF } from '../src/shared/stops.js'
 import { randomGenome } from '../src/shared/genome.js'
 
 // The grown-up lock has its own tests in lock.test.mjs. Here every page is a grown-up's that has typed the PIN, 2580.
@@ -510,6 +511,114 @@ test('the body passes on why it stopped, and following ends at an edge, a tilt, 
   assert.equal(body.reason(), null)
   assert.deepEqual(events, ['fault', null, 'near', null])
   body.close()
+})
+
+function pretend(t) {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  const it = { sent: [], events: [], ms: 0 }
+  class Serial extends EventEmitter {
+    constructor() { super(); it.port = this }
+    open(cb) { this.isOpen = true; cb(null) }
+    write(s) { it.sent.push({ line: s.trim(), at: it.ms }) }
+    close() { this.isOpen = false }
+  }
+  it.pass = (ms) => { for (let i = 0; i < ms; i += 5) { it.ms += 5; t.mock.timers.tick(5) } }
+  it.hear = (s) => it.port.emit('data', Buffer.from(s))
+  it.make = (tag) => createBody({ path: 'x', Serial, tag, log() {}, onTouch() {}, onStatus() {}, onEvent: (w) => it.events.push(w) })
+  it.last = (kind) => it.sent.findLast((l) => l.line[0] === kind)?.line
+  return it
+}
+
+test('the heartbeat reaches the Arduino well within half a second while moving is on, also when busy', async (t) => {
+  const it = pretend(t), body = await it.make()
+  it.hear('R\n')
+  it.pass(3000)
+  assert.ok(!it.sent.some((l) => l.line === 'E 1')) // moving starts switched off
+  body.settings({ voice: true, motion: true, roam: true })
+  it.pass(50)
+  it.sent.length = 0
+  for (let i = 0; i < 100; i++) { // two phones driving, and Nova talking
+    body.drive(0, 1); body.drive(1, 0)
+    if (i % 5 === 0) body.react({ mood: 'wow', say: 'hi' }, { voice: false })
+    it.pass(50)
+  }
+  const beats = it.sent.filter((l) => l.line === 'E 1').map((l) => l.at)
+  const gaps = beats.slice(1).map((at, i) => at - beats[i])
+  assert.ok(gaps.length > 20 && Math.max(...gaps) <= 250, `longest gap ${Math.max(...gaps)} ms`) // even with one lost it is in time
+  it.sent.length = 0
+  body.settings({ voice: true, motion: false, roam: true })
+  it.pass(3000)
+  assert.equal(it.sent[0].line, 'E 0')
+  assert.ok(!it.sent.some((l) => l.line === 'E 1'))
+  body.close()
+})
+
+test('following stops within half a second of the last tag reading, and never acts on an old one', async (t) => {
+  const it = pretend(t), body = await it.make(true)
+  it.hear('R\n')
+  body.settings({ voice: true, motion: true, roam: true })
+  body.follow(true)
+  body.seen(0, 3)
+  it.pass(450)
+  assert.equal(it.last('W'), 'W 48 48')
+  it.pass(70)
+  assert.equal(it.last('W'), 'W 0 0')
+  assert.equal(body.following(), true) // it waits for the tag
+  for (const age of [500, 2000, -1, NaN]) body.seen(0, 3, age)
+  it.pass(50)
+  assert.equal(it.last('W'), 'W 0 0')
+  assert.deepEqual(it.events, ['tag'])
+  body.seen(0, 3, 300) // measured a while ago already, so it counts for less time
+  it.pass(150)
+  assert.equal(it.last('W'), 'W 48 48')
+  assert.equal(body.reason(), null)
+  it.pass(100)
+  assert.equal(it.last('W'), 'W 0 0')
+  body.drive(0, 1) // steering by hand ends following, and the tag has no more say
+  it.pass(20)
+  assert.equal(body.reason(), null)
+  for (let i = 0; i < 5; i++) { body.drive(0, 1); it.pass(200) }
+  assert.equal(it.last('W'), 'W 60 60')
+  assert.deepEqual(it.events, ['tag', null, 'tag', null])
+  body.close()
+})
+
+test('every stop the Arduino can report has words, ends following, and says when Nova must be switched off and on', async (t) => {
+  const sketch = await readFile(new URL('../firmware/nova/nova.ino', import.meta.url), 'utf8')
+  const words = [...sketch.match(/STOPS\[STOP_KINDS\] = \{(.*)\}/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1])
+  const kinds = sketch.match(/enum Stop \{ (.*), STOP_KINDS \}/)[1].split(', ')
+  assert.equal(words.length, kinds.length)
+  const it = pretend(t), body = await it.make(true)
+  it.hear('R\n')
+  body.settings({ voice: true, motion: true, roam: true })
+  for (const why of words.filter((w) => w !== 'ok')) {
+    assert.ok(STOPS[why], why)
+    body.follow(true)
+    it.hear(`X ${why}\n`)
+    assert.equal(body.reason(), why)
+    assert.equal(body.following(), why === 'near', why)
+  }
+  // Those that last until the power is switched off and on say so, in both places.
+  assert.deepEqual(words.slice(kinds.indexOf('RESTART')).sort(), [...NEEDS_POWER_OFF].sort())
+  for (const [why, say] of Object.entries(STOPS)) assert.equal(/switch me off with my power button.*on again/.test(say), NEEDS_POWER_OFF.has(why), why)
+  body.close()
+})
+
+test('with driving off, Nova only says why it stopped when Nova must be switched off and on', async (t) => {
+  let port
+  class Serial extends EventEmitter {
+    constructor() { super(); port = this }
+    open(cb) { this.isOpen = true; cb(null) }
+    write() {}
+    close() { this.isOpen = false }
+  }
+  const { app } = await boot(t, JSON.stringify({ version: 1, settings: { motion: true, roam: false } }), { serial: 'x', Serial })
+  const phone = connect(app.port)
+  await phone.until((m) => m.t === 'roam')
+  port.emit('data', Buffer.from('R\nX stair\nX ok\nX tilt\n'))
+  await phone.until((m) => m.t === 'nova')
+  assert.deepEqual(phone.seen.filter((m) => m.t === 'nova').map((m) => m.say), [STOPS.tilt])
+  await app.close()
 })
 
 test('many phones driving at once cannot hold up a stop', async (t) => {
