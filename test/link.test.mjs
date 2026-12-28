@@ -340,6 +340,26 @@ test('a tab keeps its own warning while its own changes wait, whatever another t
   assert.equal(news(a).ok, true)
 })
 
+test('a tab that shows another tab\'s unsaved start over keeps the warning when a third tab saves the old adventure', async (t) => {
+  const { disk } = browser()
+  const a = [], b = [], c = []
+  const one = connect((m) => a.push(m)), two = connect((m) => b.push(m)), three = connect((m) => c.push(m))
+  t.after(() => { one.stop(); two.stop(); three.stop() })
+  const news = (list) => list.findLast((m) => m.t === 'saved')
+  disk.full = true
+  one.send({ t: 'reset' })
+  three.send(block(0))
+  await soon()
+  assert.equal(news(b).erasing, true)
+  disk.full = false
+  three.send(block(1)) // saves the old adventure, and says so
+  await soon()
+  assert.equal(news(b).erasing, true) // the start over on this screen is still not saved
+  one.send(block(2)) // now it is
+  await soon()
+  assert.deepEqual([news(b).ok, news(b).erasing], [true, false])
+})
+
 test('without a base station, a creature for an adventure this tab does not have is not taken in, and the screen catches up', (t) => {
   const { disk, saved } = browser()
   const mine = []

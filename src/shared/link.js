@@ -23,7 +23,12 @@ export function connect(onMessage) {
   const ahead = () => shown !== undefined && shown !== local.run
 
   // Whether another tab could save says nothing about what still waits here, so then our own warning stays.
-  const hear = (m) => { if (m.t !== 'saved' || !unsaved.length) tell(m) }
+  // Nor does a save of another adventure than the one on this screen save a start over shown here.
+  const hear = (m) => {
+    if (m.t !== 'saved') return tell(m)
+    if (unsaved.length) return
+    tell(m.run !== undefined && shown !== undefined && m.run !== shown ? { ...m, erasing: true } : m)
+  }
 
   function goLocal() {
     if (local || everOnline) return
@@ -120,8 +125,8 @@ export function connect(onMessage) {
       for (const m of out) if (m.settings) for (const k of withheld) m.settings[k] = false
     }
     const ok = !unsaved.length, erasing = unsaved.some(([m]) => m.t === 'reset')
-    if (failing === ok) out.push({ t: 'saved', ok, erasing })
-    else if (!ok && msg.t === 'reset') out.unshift({ t: 'saved', ok, erasing })
+    if (failing === ok) out.push({ t: 'saved', ok, erasing, run: local.run })
+    else if (!ok && msg.t === 'reset') out.unshift({ t: 'saved', ok, erasing, run: local.run })
     // A save of the old adventure does not save the start over that this screen shows, so its warning stays.
     for (const m of out) { tabs?.postMessage(m); tell(m.t === 'saved' && ahead() ? { ...m, erasing: true } : m) }
     // all: everything told here is saved. Another tab may hold something this save does not, so it is not told.

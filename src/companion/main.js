@@ -8,7 +8,7 @@ let settings = null, tapped = false, body = false, lost = false, quiz = null, ro
 
 drawFace($('face'))
 const link = connect((m) => {
-  if (m.t === 'state') { run = m.run; showNova(m.nova); showSettings(m.settings); showResets(m.resets); showQuiz(m.quiz) } // the quiz last, so its question is there whatever was just said
+  if (m.t === 'state') { if (m.run !== run) $('nickname').value = m.settings.nickname; run = m.run; showNova(m.nova); showSettings(m.settings); showResets(m.resets); showQuiz(m.quiz) } // the quiz last, so its question is there whatever was just said
   if (m.t === 'settings') showSettings(m.settings)
   // Quiet at once. The switch itself still shows what is saved.
   if (m.t === 'voice') { settings.voice = m.voice; if (!m.voice) speak('') }
@@ -85,7 +85,9 @@ $('unlock').onsubmit = (e) => {
   $('gate').hidden = true
   $('settings').hidden = false
 }
-$('nickname').onchange = (e) => link.send({ t: 'settings', nickname: e.target.value })
+// A name typed in an adventure that has since been erased goes with it: the field is emptied above,
+// and a name already on its way is left out by the adventure it names.
+$('nickname').onchange = (e) => link.send({ t: 'settings', nickname: e.target.value, run })
 $('sound').onchange = (e) => link.send({ t: 'settings', sound: e.target.checked })
 $('voice').onchange = (e) => { if (!e.target.checked) speak(''); link.send({ t: 'settings', voice: e.target.checked }) }
 $('motion').onchange = (e) => link.send({ t: 'settings', motion: e.target.checked })
