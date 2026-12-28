@@ -203,7 +203,8 @@ function starTags(s) {
 }
 function fly(s) {
   if (state.run === undefined) { // no adventure known yet: wait for it, so the visit can be counted in it
-    waiting = () => { if (view === 'galaxy') fly(s) } // not if the player has gone elsewhere meanwhile
+    const was = chosen // not if the player has gone elsewhere or picked something else meanwhile
+    waiting = () => { if (view === 'galaxy' && chosen === was) fly(s) }
     $('title').textContent = 'Getting ready…'
     return
   }
