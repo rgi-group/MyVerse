@@ -62,9 +62,25 @@ The base station sends the game compressed and keeps it in memory, and a browser
 ## Children's privacy
 
 - No accounts, adverts, tracking, camera or microphone. Nothing is sent to the internet by this code. (Some browsers use an online voice for speech; turn Nova's voice off in the companion if that matters. Without a base station the switch is kept in the browser: while the game warns that it cannot save, the voice is off only until the page is opened again.)
-- The robot stays still until a grown-up ticks "Robot may move its head, ears and tail" in the companion's settings. Switching it off stops the robot at once. The setting shows a dash until the base station has stored it, because before that a restart could undo it. If the stored settings are missing or damaged, the robot stays still.
+- The robot stays still until a grown-up ticks "Robot may move its head, ears and tail" in the companion's settings, which needs the grown-up PIN. Anyone can switch it off, and that stops the robot at once. The setting shows a dash until the base station has stored it, because before that a restart could undo it. If the stored settings are missing or damaged, the robot stays still.
 - Names of stars and creatures come from generated lists. The one thing that can be typed is the explorer's nickname, in the companion's settings. The base station stores it and every device that opens the game at home can see it, so use a nickname, not a real name. Once a start over is saved, the base station also removes any damaged saves it had set aside, as they can hold the old nickname and progress. If it cannot remove them it says so in its log and tries again every few seconds; files named like the save with `.damaged-` and a number after it can also be deleted by hand.
-- Settings sit behind a small sum. That keeps young children out; it is not security. Anyone on the home Wi-Fi can open the game, so do not expose the server to the internet.
+- Settings and "Start over" sit behind a grown-up PIN, see below. Anyone on the home Wi-Fi can open the game and play, so do not expose the server to the internet.
+
+## The grown-up PIN
+
+The first time you open the settings in the companion app, you choose a PIN of 4 numbers and type it twice. Do this soon after setting up: until there is a PIN, whoever opens the settings first can choose it (a small sum keeps the youngest out). There is no account, email or cloud.
+
+- **Needs the PIN:** every setting (nickname, voice, sounds, moving, driving, play time), "Start over", and changing or removing the PIN. The base station checks this itself, for each open page. A page locks again after 5 minutes without a change, and when it is closed or loses its connection.
+- **Never needs the PIN:** switching the robot's moving or driving off, and Stop. Any device can do that at any time. Switching them on again needs the PIN. Once a grown-up has allowed driving, anyone at home can use the arrows.
+- **Wrong tries:** after 5 in a row, every device waits 30 seconds, then longer each time, up to 15 minutes. Restarting the base station does not skip the wait.
+- **From before there was a PIN:** everything keeps working as it was saved, also a robot that was allowed to move. Nothing in the settings can be changed until a PIN is chosen, except switching the robot off.
+
+**Forgotten the PIN?** It cannot be looked up or reset from the app.
+
+- With a base station: stop MyVerse, delete the file `grown-up-pin.json` in its `data` folder (next to `universe.json`), and start it again. The adventure stays. Then choose a new PIN straight away.
+- Without a base station: clear this site's data in the browser. **This also erases the adventure stored there.**
+
+**How strong is it?** It is made to keep children out, not a determined adult. The base station stores only a salted, slow scramble (scrypt) of the PIN and never sends or logs it. Still, 4 numbers can be guessed by a computer that has that file, and the PIN travels over your home Wi-Fi without encryption when you type it. So do not reuse a bank or phone PIN. Without a base station the PIN is scrambled and checked by the browser itself: on a browser that is shared with a child it only discourages, because anyone who knows the browser's own tools can get around it. A browser can do this only at an `https` address or on `localhost`; elsewhere, without a base station, the settings stay locked.
 
 Opening the universe to other families needs accounts, moderation and legal work first (COPPA in the US, similar laws elsewhere).
 

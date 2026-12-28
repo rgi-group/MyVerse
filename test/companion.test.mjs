@@ -6,7 +6,7 @@ import { Universe } from '../src/shared/universe.js'
 function element() {
   let text = '', kids = []
   return {
-    style: {}, dataset: {}, setAttribute() {}, addEventListener() {}, querySelectorAll: () => [],
+    style: {}, dataset: {}, setAttribute() {}, addEventListener() {}, querySelectorAll: () => [], focus() {}, contains: () => false,
     get textContent() { return text + kids.map((k) => k.textContent).join(' ') },
     set textContent(v) { text = v; kids = [] },
     replaceChildren(...k) { text = ''; kids = k },
@@ -100,4 +100,67 @@ test('a quiz answer says which adventure it is for', async () => {
   made.onclick()
   assert.deepEqual(sent.at(-1), { t: 'answer', choice: 'Rust', quiz: 'mars', run: u.run })
   assert.ok(nodes.quiz.textContent.includes('Rust'))
+})
+
+const press = { preventDefault() {} }
+const type = (id, value) => { document.getElementById(id).value = value }
+
+test('the first time, a grown-up answers a sum and types a new PIN twice', async () => {
+  const { nodes, sent, hear } = await companion()
+  hear({ t: 'lock', set: false, open: false })
+  assert.deepEqual([nodes.unlock.hidden, nodes.ask.hidden, nodes.choose.hidden, nodes.settings.hidden], [false, true, true, true])
+  const [a, b] = nodes.sum.textContent.match(/\d+/g).map(Number)
+  type('gate-answer', String(a * b))
+  nodes.unlock.onsubmit(press)
+  assert.deepEqual([nodes.unlock.hidden, nodes.choose.hidden], [true, false])
+  const before = sent.length
+  type('pin-new', '4826')
+  type('pin-again', '4862')
+  nodes.choose.onsubmit(press)
+  assert.equal(sent.length, before)
+  assert.match(nodes['gate-note'].textContent, /not the same/)
+  nodes['pin-new'].value = nodes['pin-again'].value = '4826'
+  nodes.choose.onsubmit(press)
+  assert.deepEqual(sent.at(-1), { t: 'pin', pin: '4826' })
+  assert.deepEqual([nodes['pin-new'].value, nodes['pin-again'].value], ['', '']) // it does not stay on the page
+  hear({ t: 'lock', set: true, open: true, why: 'set' })
+  assert.deepEqual([nodes.choose.hidden, nodes.settings.hidden], [true, false])
+})
+
+test('with a PIN, the settings open only when the base station says so, and close when it does', async () => {
+  const { nodes, sent, hear } = await companion()
+  hear({ t: 'lock', set: true, open: false })
+  assert.match(nodes['gate-words'].textContent, /Ask a grown-up/)
+  type('pin', '0000')
+  nodes.ask.onsubmit(press)
+  assert.deepEqual([sent.at(-1), nodes.pin.value, nodes.settings.hidden], [{ t: 'unlock', pin: '0000' }, '', true])
+  hear({ t: 'lock', set: true, open: false, why: 'wrong', wait: 30 })
+  assert.match(nodes['gate-note'].textContent, /not the PIN.*30 seconds/)
+  hear({ t: 'lock', set: true, open: true })
+  assert.deepEqual([nodes.settings.hidden, nodes.gate.hidden], [false, true])
+  hear({ t: 'lock', set: true, open: false, why: 'idle' })
+  assert.deepEqual([nodes.settings.hidden, nodes.gate.hidden, nodes.ask.hidden], [true, false, false])
+})
+
+test('a refused switch goes back to what it was, and says to ask a grown-up', async () => {
+  const { nodes, hear, tap, shows } = await companion()
+  hear({ t: 'lock', set: true, open: true })
+  tap('roam-on', true)
+  assert.equal(shows('roam-on'), 'waiting')
+  hear({ t: 'refused', need: 'unlock', what: ['roam'] })
+  assert.equal(shows('roam-on'), 'off')
+  assert.match(nodes['roam-on-note'].textContent, /Ask a grown-up/)
+})
+
+test('anyone can switch the robot off without the settings, and sees when that is saved', async () => {
+  const { nodes, sent, hear } = await companion()
+  hear({ t: 'lock', set: true, open: false })
+  assert.deepEqual([nodes.calm.hidden, nodes['calm-off'].hidden, nodes.settings.hidden], [false, false, true])
+  nodes['calm-off'].onclick()
+  assert.deepEqual(sent.slice(-2), [{ t: 'stop' }, { t: 'settings', motion: false }])
+  hear({ t: 'saved', ok: true, all: false, pending: { motion: false } })
+  assert.match(nodes['calm-note'].textContent, /off now. Saving/)
+  hear({ t: 'saved', ok: true, all: true })
+  assert.match(nodes['calm-note'].textContent, /stays still now/)
+  assert.deepEqual([nodes.calm.hidden, nodes['calm-off'].hidden], [false, true])
 })

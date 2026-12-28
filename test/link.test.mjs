@@ -1,8 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { connect } from '../src/shared/link.js'
+import { connect as open } from '../src/shared/link.js'
 import { Universe } from '../src/shared/universe.js'
 import { randomGenome } from '../src/shared/genome.js'
+
+// The grown-up lock has its own tests in lock.test.mjs. Here every tab is open to a grown-up.
+const connect = (hear) => open(hear, { keeper: { isOpen: () => true, touch() {}, status: () => ({ set: true }) } })
 
 function browser() {
   const store = new Map(), disk = { full: false }

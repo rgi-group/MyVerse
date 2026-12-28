@@ -4,6 +4,7 @@ import fs, { mkdtemp, writeFile, readFile, mkdir, readdir, rm, rmdir } from 'nod
 import { EventEmitter } from 'node:events'
 import { syncBuiltinESMExports } from 'node:module'
 import http from 'node:http'
+import { scryptSync } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { WebSocket } from 'ws'
@@ -11,12 +12,16 @@ import { startServer } from '../server/index.mjs'
 import { createBody } from '../server/body.mjs'
 import { randomGenome } from '../src/shared/genome.js'
 
+// The grown-up lock has its own tests in lock.test.mjs. Here every page is a grown-up's that has typed the PIN, 2580.
+const PIN = { version: 1, salt: 'AAAAAAAAAAAAAAAAAAAAAA==', cost: 1024, hash: scryptSync('2580', Buffer.alloc(16), 32, { N: 1024 }).toString('base64'), tries: 0 }
+
 async function boot(t, saved, options) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'myverse-'))
   await mkdir(path.join(dir, 'dist'))
   await writeFile(path.join(dir, 'dist', 'index.html'), 'hello')
   const file = path.join(dir, 'universe.json')
   if (saved) await writeFile(file, saved)
+  await writeFile(path.join(dir, 'grown-up-pin.json'), JSON.stringify(PIN))
   const app = await startServer({ port: 0, dist: path.join(dir, 'dist'), file, log() {}, ...options })
   // Also after a failed check, or the server would keep the tests from ending. Some tests break saving on purpose.
   t.after(() => app.close().catch(() => {}))
@@ -25,9 +30,17 @@ async function boot(t, saved, options) {
 function connect(port, origin = `http://localhost:${port}`, host = `localhost:${port}`) {
   const ws = new WebSocket(`ws://localhost:${port}/ws`, { headers: { origin, host } })
   const seen = [], waiting = []
-  ws.on('message', (d) => { seen.push(JSON.parse(d)); for (const w of waiting) w() })
+  let unlocked
+  const open = new Promise((ok) => { unlocked = ok })
+  ws.on('open', () => ws.send(JSON.stringify({ t: 'unlock', pin: '2580' })))
+  ws.on('message', (d) => {
+    const m = JSON.parse(d)
+    if (m.t === 'lock') return m.open && unlocked()
+    seen.push(m)
+    for (const w of waiting) w()
+  })
   ws.seen = seen
-  ws.until = (f) => new Promise((ok) => { const w = () => { const m = seen.find(f); if (m) ok(m) }; waiting.push(w); w() })
+  ws.until = (f) => open.then(() => new Promise((ok) => { const w = () => { const m = seen.find(f); if (m) ok(m) }; waiting.push(w); w() }))
   return ws
 }
 

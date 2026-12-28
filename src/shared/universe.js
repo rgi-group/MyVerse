@@ -17,7 +17,10 @@ export const FINDS = ['rock', 'crystal', 'tree', 'cap']
 
 const isId = (v) => typeof v === 'string' && v.length > 0 && v.length <= 80 && !v.includes('__')
 const inSpan = (v) => Number.isInteger(v) && Math.abs(v) <= LIMITS.span
-const cleanText = (v, n) => String(v ?? '').replace(/[^\p{L}\p{N} .,'+()\-]/gu, '').trim().slice(0, n)
+// Letters, digits and a little punctuation only: no markup, no control characters, no letters that look like nothing.
+// Cut by whole characters, never through the middle of one.
+const cleanText = (v, n) => (typeof v === 'string' ? [...v.normalize('NFC').replace(/[^\p{L}\p{N} .,'+()\-]|[\u115f\u1160\u3164\uffa0]/gu, '').trim()].slice(0, n).join('').trim() : '')
+const cleanNick = (v) => cleanText(v, 16) || 'Explorer'
 const dayOf = (now) => { const d = new Date(now); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}` }
 
 export const newState = () => ({
@@ -31,6 +34,7 @@ export class Universe {
   constructor(state) {
     const fresh = newState()
     this.state = state?.version === 1 ? { ...fresh, ...state, settings: { ...fresh.settings, ...state.settings } } : fresh
+    this.state.settings.nickname = cleanNick(this.state.settings.nickname) // the file could have been edited by hand
   }
 
   snapshot() {
@@ -140,7 +144,7 @@ export class Universe {
       }
       case 'settings':
         for (const k of Object.keys(settings)) if (k in msg) this.state.changed[k] = (this.state.changed[k] ?? 0) + 1
-        if ('nickname' in msg) settings.nickname = cleanText(msg.nickname, 16) || 'Explorer'
+        if ('nickname' in msg) settings.nickname = cleanNick(msg.nickname)
         if (typeof msg.voice === 'boolean') settings.voice = msg.voice
         if (typeof msg.sound === 'boolean') settings.sound = msg.sound
         if (typeof msg.motion === 'boolean') settings.motion = msg.motion

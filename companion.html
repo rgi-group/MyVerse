@@ -22,9 +22,30 @@
   <section><h2>What we like to do</h2><div id="likes"></div></section>
   <section><h2>What we have learned</h2><p id="learned"></p></section>
   <section id="gate">
-    <h2>For grown-ups</h2>
-    <p>To open the settings, what is <b id="sum"></b>?</p>
-    <form id="unlock" class="row"><input id="gate-answer" type="number" inputmode="numeric" aria-label="Your answer" style="flex:1 1 120px"><button class="teal">Open</button></form>
+    <h2 id="gate-title" tabindex="-1">For grown-ups</h2>
+    <p id="gate-words">Ask a grown-up to open the settings.</p>
+    <form id="ask" class="pin" autocomplete="off" hidden>
+      <label>Grown-up PIN, 4 numbers<input id="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required aria-describedby="gate-note"></label>
+      <button class="teal">Open</button>
+      <p class="small">Forgotten the PIN? The README tells what to do.</p>
+    </form>
+    <form id="unlock" class="pin" hidden>
+      <label><span>First, what is <b id="sum"></b>?</span><input id="gate-answer" type="number" inputmode="numeric" required></label>
+      <button class="teal">Next</button>
+    </form>
+    <form id="choose" class="pin" autocomplete="off" hidden>
+      <label>New PIN, 4 numbers<input id="pin-new" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required aria-describedby="gate-note"></label>
+      <label>The same PIN again<input id="pin-again" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required aria-describedby="gate-note"></label>
+      <button class="teal">Save PIN</button>
+      <p class="small" id="pin-kept"></p>
+    </form>
+    <p id="gate-note" role="status"></p>
+  </section>
+  <section id="calm" hidden>
+    <h2>Robot moving</h2>
+    <p class="small">Anyone may switch the robot off.</p>
+    <button id="calm-off" class="red">Switch the robot off</button>
+    <p id="calm-note" role="status"></p>
   </section>
   <section id="roam" hidden>
     <h2>Drive Nova</h2>
@@ -42,7 +63,7 @@
   <p id="unsaved" role="alert" hidden>New progress is not being saved right now. The storage may be full.</p>
   <p id="unerased" role="alert" hidden>Starting over is not saved yet. If the power goes off now, the old adventure comes back.</p>
   <section id="settings" hidden>
-    <h2>For grown-ups</h2>
+    <h2 id="settings-title" tabindex="-1">Settings</h2>
     <label>Player nickname (please avoid a full name)<input id="nickname" type="text" maxlength="16"></label>
     <label class="on"><input id="voice" type="checkbox">Nova speaks out loud</label>
     <p class="small" id="voice-note" role="status"></p>
@@ -54,6 +75,8 @@
     <label>Nova gets sleepy after<select id="playMinutes"><option value="0">No limit</option><option value="20">20 minutes a day</option><option value="30">30 minutes a day</option><option value="45">45 minutes a day</option><option value="60">1 hour a day</option></select></label>
     <p class="small" id="where"></p>
     <button id="reset">Start over</button>
+    <p class="small">The settings lock by themselves after 5 minutes.</p>
+    <div class="row"><button id="pin-lock" class="teal">Lock now</button><button id="pin-change">Change PIN</button><button id="pin-remove">Remove PIN</button></div>
   </section>
 </main>
 <script type="module" src="/src/companion/main.js"></script>

@@ -8,6 +8,9 @@ let settings = null, tapped = false, body = false, lost = false, quiz = null, ro
 // Each switch, and what it was set to here without an answer yet (asked), or with one but not saved yet (pending).
 const SWITCHES = { voice: 'voice', motion: 'motion', roam: 'roam-on' }
 let asked = {}, pending = {}, healthy = true, back = false
+// The grown-up lock, as last told: whether there is a PIN, and whether it was typed here.
+let lock = null, choosing = false
+let alone = true, calmed = null // alone: no base station, so no robot. calmed: the robot was switched off here, 'asked' or 'done'
 
 drawFace($('face'))
 const link = connect((m) => {
@@ -24,7 +27,12 @@ const link = connect((m) => {
     // and not at all when the robot is there to do the talking.
     if (m.say && tapped && !body && settings?.voice) speak(m.say)
   }
+  if (m.t === 'lock') showLock(m)
+  if (m.t === 'refused') hearRefused(m)
   if (m.t === 'link') {
+    alone = !!m.local
+    $('pin-kept').textContent = m.local ? 'The PIN is kept, scrambled, in this browser only. It helps to keep children out of the settings, but it is not strong security: someone who knows browsers well can get around it.'
+      : 'The PIN is kept, scrambled, on your base station at home.'
     $('where').textContent = m.online ? 'Connected to your base station. Everything is stored there, at home.'
       : m.local ? 'No base station found. Progress is stored in this browser only, and shared with the game in this browser.' : 'Lost the base station. Trying again.'
     const gone = !m.online && !m.local
@@ -110,6 +118,13 @@ function showSwitches() {
         : want ? 'This could not be saved, so it stays off. Trying again.'
           : 'It is off now, but this could not be saved. It may come on again after a restart. Trying again.'
   }
+  // Anyone may switch moving off, so this button is outside the lock.
+  const off = wanted('motion') === false, on = !off && settings?.motion === true
+  if (calmed === 'asked' && !off && !on) calmed = 'done'
+  if (calmed === 'done' && on) calmed = null
+  $('calm').hidden = alone || !(off || on || calmed)
+  $('calm-off').hidden = !on
+  $('calm-note').textContent = off ? $('motion-note').textContent : calmed ? (on ? 'That did not reach Nova. Please try again.' : 'Nova stays still now. A grown-up can switch moving on again.') : ''
 }
 function setSwitch(k, on) {
   asked[k] = on
@@ -118,14 +133,93 @@ function setSwitch(k, on) {
   link.send({ t: 'settings', [k]: on })
 }
 
+$('calm-off').onclick = () => { calmed = 'asked'; letGo(); link.send({ t: 'stop' }); setSwitch('motion', false) }
+
+// ---- The grown-up lock. The base station checks the PIN and refuses what needs it; this only shows it. ----
+const time = (s) => (s < 60 ? `${s} seconds` : s < 120 ? 'a minute' : `${Math.ceil(s / 60)} minutes`)
+const AWAY = 'No connection to the base station. Please try again when it is back.'
+const PIN_WORDS = {
+  wrong: (m) => (m.wait ? `That is not the PIN. Please wait ${time(m.wait)}, then try again.` : 'That is not the PIN. Please try again.'),
+  wait: (m) => `Too many tries. Please wait ${time(m.wait)}, then try again.`,
+  format: () => 'The PIN has 4 numbers.',
+  idle: () => 'The settings are locked again.',
+  locked: () => 'The settings are locked again. Please type the PIN first.',
+  unsaved: () => 'The PIN could not be saved, so nothing has changed. Please try again.',
+  cannot: () => 'This page cannot check a PIN. In a browser without a base station that needs an address that starts with https.',
+  set: () => 'The PIN is saved.',
+  removed: () => 'The PIN is removed. Nobody can change the settings until a new one is chosen.',
+}
+function showLock(m) {
+  const was = lock, inside = $('settings').contains(document.activeElement)
+  lock = m
+  if (m.why) choosing = m.why === 'format' || m.why === 'unsaved' || m.why === 'cannot' ? choosing : false
+  if (m.set && !m.open) choosing = false
+  $('settings').hidden = !m.open
+  $('gate-note').textContent = m.broken ? 'The saved PIN cannot be read, so the settings stay locked. The README tells how to choose a new one.' : PIN_WORDS[m.why]?.(m) ?? (m.set ? '' : $('gate-note').textContent)
+  showGate()
+  // The page changes under the keyboard and the screen reader, so they are taken along.
+  if (m.open && (!was?.open || m.why === 'set')) $('settings-title').focus()
+  else if (!m.open && inside) $('gate-title').focus()
+  else if (m.why && !$('ask').hidden) $('pin').focus()
+}
+function showGate() {
+  const { set, open, broken } = lock
+  $('gate').hidden = open && !choosing && !$('gate-note').textContent
+  $('ask').hidden = !set || open || !!broken
+  $('unlock').hidden = set || choosing
+  $('choose').hidden = !choosing
+  $('gate-words').textContent = broken ? '' : choosing ? 'Choose a PIN with 4 numbers that children will not guess, so not 1234 or a birthday.'
+    : set ? (open ? '' : 'Ask a grown-up to type the PIN.') : 'Ask a grown-up to open the settings. The first time, a grown-up chooses a PIN.'
+}
+function choose() {
+  choosing = true
+  $('gate-note').textContent = ''
+  $('pin-new').value = $('pin-again').value = ''
+  showGate()
+  $('pin-new').focus()
+}
+// The switch goes back to what it was, and says who can help.
+function hearRefused(m) {
+  for (const k of m.what) if (k in asked) { delete asked[k]; $(`${SWITCHES[k]}-note`).textContent = 'This has not changed. Ask a grown-up to type the PIN.' }
+  if (settings) { showSettings(settings); $('nickname').value = settings.nickname }
+  $('gate-note').textContent = m.need === 'pin' ? 'This has not changed. Ask a grown-up to choose a PIN first.' : 'This has not changed. Ask a grown-up to type the PIN.'
+  $('gate').hidden = false
+}
+$('ask').onsubmit = (e) => {
+  e.preventDefault()
+  const pin = $('pin').value
+  $('pin').value = ''
+  $('gate-note').textContent = lost ? AWAY : 'Checking.'
+  link.send({ t: 'unlock', pin })
+}
+$('choose').onsubmit = (e) => {
+  e.preventDefault()
+  const pin = $('pin-new').value, again = $('pin-again').value
+  $('pin-new').value = $('pin-again').value = ''
+  if (pin !== again || !/^[0-9]{4}$/.test(pin)) {
+    $('gate-note').textContent = pin !== again ? 'Those two are not the same. Please type both again.' : PIN_WORDS.format()
+    return $('pin-new').focus()
+  }
+  $('gate-note').textContent = lost ? AWAY : 'Saving the PIN.'
+  link.send({ t: 'pin', pin })
+}
+$('pin-change').onclick = choose
+$('pin-lock').onclick = () => { choosing = false; $('gate-note').textContent = ''; link.send({ t: 'lock' }) }
+let removing = false
+$('pin-remove').onclick = (e) => {
+  if (!removing) { removing = true; e.target.textContent = 'Tap again to remove the PIN'; setTimeout(() => { removing = false; e.target.textContent = 'Remove PIN' }, 4000); return }
+  link.send({ t: 'pin', pin: null })
+}
+
 $('face').onclick = () => { tapped = true; link.send({ t: 'touch' }) }
+// Only before there is a PIN: a small sum, so that a young child does not choose it.
 const a = 6 + Math.floor(Math.random() * 7), b = 6 + Math.floor(Math.random() * 7)
 $('sum').textContent = `${a} \u00d7 ${b}`
 $('unlock').onsubmit = (e) => {
   e.preventDefault()
   if (Number($('gate-answer').value) !== a * b) { $('gate-answer').value = ''; return }
-  $('gate').hidden = true
-  $('settings').hidden = false
+  $('gate-answer').value = ''
+  choose()
 }
 // A name typed in an adventure that has since been erased goes with it: the field is emptied above,
 // and a name already on its way is left out by the adventure it names.

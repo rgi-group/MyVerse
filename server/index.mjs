@@ -11,7 +11,9 @@ import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { Universe } from '../src/shared/universe.js'
 import { STOPS } from '../src/shared/stops.js'
+import { createDoor, isStop } from '../src/shared/lock.js'
 import { createBody } from './body.mjs'
+import { openPin } from './pin.mjs'
 
 const squash = promisify(gzip)
 // Text and the star map shrink well. Fonts are already packed.
@@ -35,6 +37,16 @@ async function sync(target, flags) {
 const CANNOT = new Set(['EINVAL', 'EISDIR', 'EBADF', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'])
 const cannot = (code) => CANNOT.has(code) || (process.platform === 'win32' && (code === 'EPERM' || code === 'EACCES'))
 const syncFolder = (file) => sync(path.dirname(file), 'r').catch((e) => { if (!cannot(e.code)) throw e })
+
+// Replaces a file so that a power cut leaves the old one or the new one, never half of one.
+// ready: runs once the contents are on disk and before they take the old file's place.
+async function replace(file, text, { ready, mode } = {}) {
+  await writeFile(`${file}.tmp`, text, mode && { mode })
+  await sync(`${file}.tmp`, 'r+') // first the contents, then the name
+  await ready?.()
+  await rename(`${file}.tmp`, file)
+  await syncFolder(file)
+}
 
 // A new folder is a new name too, in the folder above it.
 async function makeFolder(folder, log) {
@@ -74,7 +86,7 @@ async function trim(file, log) {
   } catch (e) { log(`Could not remove an old damaged save: ${e.message}`) } // tried again at the next start
 }
 
-export async function startServer({ port = 8080, dist = path.join(root, 'dist'), file = path.join(root, 'data', 'universe.json'), serial, Serial, speech = false, log = console.log } = {}) {
+export async function startServer({ port = 8080, dist = path.join(root, 'dist'), file = path.join(root, 'data', 'universe.json'), serial, Serial, speech = false, log = console.log, clock } = {}) {
   await makeFolder(path.dirname(file), log)
   let saved = null, damaged = false
   // A save that is there but cannot be read just now may be fine, so it is left alone and nothing starts.
@@ -95,6 +107,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   const universe = new Universe(saved)
   // The robot may move only if a save says so. With no save, or one that does not say, a grown-up has to switch it on.
   for (const k of ['motion', 'roam']) universe.state.settings[k] = saved?.settings?.[k] === true
+  // The clock never jumps, unlike the time of day, which a Raspberry Pi only learns some time after it starts.
+  const keeper = await openPin({ folder: path.dirname(file), write: (to, text) => replace(to, text, { mode: 0o600 }), syncFolder, log, now: clock })
   const aside = `${file}.damaged-${Date.now()}`
 
   // save() resolves to whether everything so far is on disk.
@@ -112,19 +126,16 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     dirty = false
     const json = JSON.stringify(universe.state), settings = structuredClone(universe.state.settings), at = tick
     writing = writing.then(async () => {
-      await writeFile(`${file}.tmp`, json)
-      await sync(`${file}.tmp`, 'r+') // first the contents, then the name
       // A damaged save is kept under another name, never lost. It stays in place until this very moment,
       // so if its replacement cannot be written, the next start finds it damaged again and keeps things off.
-      if (damaged) {
+      await replace(file, json, { ready: async () => {
+        if (!damaged) return
         await link(file, aside).catch(async () => { await copyFile(file, aside); await sync(aside, 'r+') }) // some disks have no links
         damaged = false
         replaced = true
         await syncFolder(file)
         log('The damaged universe was set aside.')
-      }
-      await rename(`${file}.tmp`, file) // atomic, so pulling the plug cannot leave half a file
-      await syncFolder(file)
+      } })
       onDisk = settings
       savedAt = at
       body?.settings(heard()) // a voice switched on may now be heard
@@ -298,19 +309,31 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
 
   wss.on('connection', (ws) => {
     let budget = 40
-    const refill = setInterval(() => { budget = Math.min(40, budget + 20) }, 1000)
+    const refill = setInterval(() => { budget = Math.min(40, budget + 20); ws.door.look() }, 1000)
+    const tell = (m) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)) }
+    ws.door = createDoor(keeper, { act: apply, tell, changed: () => { for (const c of wss.clients) if (c !== ws) c.door?.news() } })
     ws.alive = true
     ws.on('pong', () => { ws.alive = true })
     ws.on('error', () => {})
     ws.on('close', () => clearInterval(refill))
     ws.on('message', (data) => {
-      if (budget-- <= 0) return
-      try { apply(JSON.parse(data)) } catch { /* not a valid message */ }
+      const spent = budget-- <= 0
+      try {
+        const msg = JSON.parse(data)
+        // A stop is never lost, however much this page has sent. The robot obeys; there is no news of it each time.
+        if (spent && isStop(msg)) {
+          body.stop()
+          const { motion, roam } = universe.state.settings
+          if (msg.t !== 'settings' || !((msg.motion === false && motion) || (msg.roam === false && roam))) return
+        } else if (spent) return
+        ws.door.take(msg)?.catch((e) => log(`The grown-up lock failed: ${e.message}`))
+      } catch { /* not a valid message */ }
     })
     ws.send(JSON.stringify(whole(universe.snapshot())))
     ws.send(JSON.stringify({ t: 'body', connected: body.connected() }))
     ws.send(JSON.stringify(roamNews()))
     ws.send(JSON.stringify(savedNews()))
+    ws.door.news()
   })
   const heartbeat = setInterval(() => {
     for (const c of wss.clients) {
@@ -328,6 +351,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
       for (const c of wss.clients) c.terminate()
       body.close()
       await new Promise((ok) => server.close(ok))
+      await keeper.settled() // a PIN may still be on its way to the disk
       if (!(await save()) && !(await save())) throw new Error('The universe could not be saved.')
     },
   }

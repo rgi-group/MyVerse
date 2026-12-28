@@ -1,4 +1,6 @@
 import { Universe } from './universe.js'
+import { createDoor } from './lock.js'
+import { browserKeeper, PIN_KEY } from './browserpin.js'
 
 const KEY = 'myverse-v1'
 const OFF = `${KEY}-off`
@@ -9,7 +11,8 @@ const UNKNOWN = { version: 1, settings: { voice: false, motion: false } }
 
 // One connection for the game and the companion app. If a base station (the Pi) answers,
 // it owns the universe. If not, this browser keeps its own copy and everything still works.
-export function connect(onMessage) {
+// keeper: who knows the grown-up PIN when this browser is on its own.
+export function connect(onMessage, { keeper = browserKeeper() } = {}) {
   let ws = null, local = null, everOnline = false, stopped = false, tabs = null
   let seen = null // the saved text our copy is based on
   let base = {} // how often each setting had been set in that text
@@ -63,6 +66,16 @@ export function connect(onMessage) {
     tell(m.run !== undefined && shown !== undefined && m.run !== shown ? { ...m, erasing: true } : m)
   }
 
+  // On its own the browser checks the grown-up PIN itself, for each tab.
+  const door = createDoor(keeper, { act, tell: (m) => { if (!stopped) onMessage(m) }, changed() {} })
+  const pinNews = (e) => { if (e.key === PIN_KEY || e.key === null) door.news() } // another tab changed it
+  let looking
+  function act(msg) {
+    // Browsers offer locks on https and localhost only. Elsewhere two tabs can, rarely, clash: see slipped().
+    if (globalThis.navigator?.locks) navigator.locks.request(KEY, () => { if (!stopped) change(msg) })
+    else change(msg)
+  }
+
   function goLocal() {
     if (local || everOnline) return
     load(read())
@@ -71,6 +84,10 @@ export function connect(onMessage) {
     globalThis.addEventListener?.('storage', overwritten)
     tell({ t: 'link', online: false, local: true })
     tell(local.snapshot())
+    globalThis.addEventListener?.('storage', pinNews)
+    looking = setInterval(door.look, 1000)
+    looking.unref?.() // only so that tests can end
+    door.news()
   }
   function dial() {
     if (stopped) return
@@ -198,12 +215,9 @@ export function connect(onMessage) {
 
   return {
     send(msg) {
-      if (local) {
-        // Browsers offer locks on https and localhost only. Elsewhere two tabs can, rarely, clash: see slipped().
-        if (globalThis.navigator?.locks) navigator.locks.request(KEY, () => { if (!stopped) change(msg) })
-        else change(msg)
-      } else if (ws?.readyState === 1) ws.send(JSON.stringify(msg))
+      if (local) door.take(msg)
+      else if (ws?.readyState === 1) ws.send(JSON.stringify(msg))
     },
-    stop() { stopped = true; ws?.close(); tabs?.close(); globalThis.removeEventListener?.('storage', overwritten) },
+    stop() { stopped = true; ws?.close(); tabs?.close(); clearInterval(looking); for (const f of [overwritten, pinNews]) globalThis.removeEventListener?.('storage', f) },
   }
 }
