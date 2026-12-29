@@ -34,6 +34,8 @@ Open the addresses it prints: the game on a tablet or computer, the companion on
 
 See [docs/robot.md](docs/robot.md) for parts, wiring, the Raspberry Pi set-up, the Arduino sketch and the safety tests to do first. The body has not been built or tested yet. Tie long hair back when playing on the floor near it.
 
+Nova can also follow a tag that the child wears, with three small radio boards and no camera. The part that reads the radios is written and tested against pretend radios only. The radios may turn out too noisy to tell left from right; then Nova says it cannot find the tag and stays where it is. The guide has a bench test that gives a plain answer before a child tries it.
+
 ## What is real and what is imagined
 
 Every place carries a Real or Imagined tag. A full 1:1 copy of our galaxy is not possible for anyone yet: it holds at least 100 billion stars, and most have never been mapped.
@@ -91,8 +93,9 @@ Opening the universe to other families needs accounts, moderation and legal work
 | `src/shared` | Rules used everywhere: Nova's brain, DNA, planets, shared universe |
 | `src/game` | The 3D game |
 | `src/companion` | The phone app |
-| `server` | Base station on the Raspberry Pi, and the link to the body |
-| `firmware` | Arduino sketch: wheels, servos, eyes and the sensors that stop the robot |
+| `server` | Base station on the Raspberry Pi, the link to the body, and the reader for the follow tag (`tag.mjs`) |
+| `firmware` | Arduino sketch: wheels, servos, eyes and the sensors that stop the robot. `firmware/tag` is the sketch for the follow radios |
+| `scripts/tag-bench.mjs` | Bench test for the follow radios: can they tell left from right? |
 | `scripts/build-data.mjs` | Rebuilds the star map from the catalogs (`npm run data`) |
 
 `npm test` runs the tests. `npm run dev` with `npm start` gives live reload.

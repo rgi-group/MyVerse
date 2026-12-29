@@ -2,6 +2,8 @@
 
 **Status:** the sketch compiles for an Arduino Nano (about 60% of its program memory), its stop rules were run on a computer against pretend sensors, and the Pi's side of the serial link is tested against a simulated port. **None of it has been tested on real hardware: not the watchdog, not the heartbeat circuit, not the go button, not the stuck-wheel stop.** Do the bench test below before closing the body, and before a child plays with it.
 
+**Following a tag:** the tag built here is not a wrist tag. It is a radio board with a power bank, in a pouch at the waist, though the app still calls it "your wrist tag". See [the parts](#the-parts). The reader is written and tested against pretend radios, and the radios' sketch compiles. **No radio has been bought, flashed or measured.** By the sums [below](#the-follow-radios), the radios chosen may well be too noisy to tell left from right. Then Nova does not follow: it says it cannot find the tag, and waits. The radios' own bench test gives the answer.
+
 > **Tie long hair back** before playing on the floor with Nova, and keep laces, strings and fringed rugs away from the wheels. The stuck-wheel stop acts only after something is already caught, and it can miss a weak pull.
 >
 > **Watch your feet.** Nova is low, quiet and may be right behind you, above all when it follows someone. A person can trip over it. Everyone at home should know when it is on, and it should not run on stairs, in a doorway or kitchen in use, or near anyone unsteady on their feet.
@@ -30,7 +32,8 @@ The printable body's own list has the screws, filament and printed parts. These 
 | MPU-6050 tilt sensor board that accepts 5 V | Flat on the tray, chip side up |
 | 2 × single WS2812B LED boards | The eyes |
 | 28 mm speaker and MAX98357 amplifier board | |
-| 2 × UWB radio boards and a wrist tag | For following. **The software that reads them is not written yet** |
+| 3 × Makerfabs ESP32 UWB boards (the plain one, with a DW1000), 3 micro-USB data leads, and a small USB hub | For following: two in the body, one is the tag. Optional: Nova works without them. **They may not be able to tell left from right**, so read [the follow radios](#the-follow-radios) before buying. The hub is needed because the Pi has one USB data port, and the Nano has it |
+| A small safety-marked USB power bank and a closed pouch or case for the tag | The tag board cannot run from a coin cell |
 | USB power bank with a USB-C port rated **5 V, 3 A or more**, safety-marked | A whole one, as bought. Never loose cells. A 2.4 A port is not enough. The port should be near the middle of a short end, and a right-angle plug may stick out 12 mm at most. The body has room for about 5,000 mAh, so expect roughly half the run time of the earlier, larger one |
 | USB-C power-only lead or inlet board with two 5.1 kΩ resistors (CC1 and CC2 to ground) | A USB-C port gives 5 V only when it sees these |
 | Power button, reached from outside | It latches: in is on, out is off. It switches everything, so it must be rated for 3 A or more |
@@ -53,12 +56,15 @@ The printable body's own list has the screws, filament and printed parts. These 
 | **Brains:** 1 A fuse | Raspberry Pi 5 V, eye LEDs, amplifier. The Nano and the sensors get theirs from the Pi's USB |
 | **Servos:** 1.0 A current-limit board | The servo power switch, then PCA9685 V+ (with the 1000 µF capacitor across it), then a 0.25 A resettable fuse in each servo's red wire |
 | **All grounds** | **Joined together** |
-| Nano USB | Pi USB data port, through the OTG adapter (power and data) |
+| Nano USB | Pi USB data port, through the OTG adapter (power and data). With follow radios: the OTG adapter goes to the hub, and the Nano and both body radios go into the hub |
+| Follow radios, left and right | Each by its own USB lead into the hub. Nothing else is wired to them |
 | Nano 5V | PCA9685 VCC, the seven distance sensors, the tilt sensor. **Not** the motor driver's sleep pin |
 | Nano A4 / A5 | SDA / SCL of the PCA9685, the seven distance sensors and the tilt sensor |
 | Nano A2 | The heartbeat circuit, then the tilt ball switch, then the **power line**: DRV8833 nSLEEP (often marked EEP or SLP), the gate of the 2N7000 in the servo power switch, and Nano A3. 22 kΩ from this line to ground |
 
 If the motor driver board has its own pull-up on the sleep pin, cut it, or the heartbeat cannot switch the driver off.
+
+**The follow radios add to the brains' branch, and that sum has not been done with real parts.** Each radio listens all the time and may draw well over 0.1 A. Measure the branch with both plugged in before trusting it. If its 1 A fuse (1.25 A at most) cannot carry them, do not fit a larger one: leave the radios out until someone who knows electronics has redone the power.
 
 Never fit larger fuses, and never power servos or motors from the Pi or the Nano. If something trips in normal play, find out why; do not just switch it on again. When the main fuse, the electronic fuse or the bank's own cut-out acts, the Pi stops without shutting down.
 
@@ -183,6 +189,8 @@ cd firmware
 pio run -t upload
 ```
 
+The follow radios have their own sketch, in `firmware/tag`. See [the follow radios](#the-follow-radios).
+
 ## Raspberry Pi
 
 On Raspberry Pi OS Lite 64-bit, with Node 22.12 or newer installed:
@@ -194,6 +202,8 @@ npm install && npm run build
 ls /dev/serial/by-id/          # find the Nano
 NOVA_SERIAL=/dev/serial/by-id/<name> NOVA_SPEECH=1 npm start
 ```
+
+With follow radios, also give their two ports, with a comma between, and the offset their bench test found: `NOVA_TAG=/dev/serial/by-id/<left>,/dev/serial/by-id/<right> NOVA_TAG_TRIM=<mm>`. Each radio says which side it is, so the order does not matter. Without `NOVA_TAG`, following stays off and the button stays hidden.
 
 The Zero 2 W has only 512 MB of memory. If `npm run build` stops part-way, build on a computer and copy the `dist` folder over.
 
@@ -213,6 +223,9 @@ User=pi
 WorkingDirectory=/home/pi/myverse
 Environment=NOVA_SERIAL=/dev/serial/by-id/CHANGE_ME
 Environment=NOVA_SPEECH=1
+# Only with follow radios that passed their bench test:
+# Environment=NOVA_TAG=/dev/serial/by-id/CHANGE_ME,/dev/serial/by-id/CHANGE_ME
+# Environment=NOVA_TAG_TRIM=0
 ExecStart=/usr/bin/node server/index.mjs
 Restart=on-failure
 
@@ -300,12 +313,98 @@ The companion app has a "Drive Nova" pad and a "Follow me" button. The pad stays
 - The robot moves only while an arrow is held. The app repeats `{t:'drive', x, y}` five times a second; the Pi turns each into a `W` line, never above 60, and never more than 25 either side of the middle speed, so it does not spin fast. The Arduino has its own, slightly higher, limit on turning and changes speed gradually.
 - Besides the sensors, three things stop the wheels by themselves: the Pi after half a second without a drive message, the Arduino after half a second without a `W` line, and the Arduino whenever "may move" (`E 1`) is off or half a second old.
 - When Nova stops itself, the Pi sends `{t:'roam', stop: 'stair'}` (or another reason, or `null`). The companion shows the reason under the pad and Nova says it, at most once every 15 seconds for the same reason. With driving off, it does so only for stops that need the go button, as those also keep the head, ears and tail still.
-- Following uses a wrist tag and no camera. The Pi's `body.seen(bearing, metres)` steers toward the tag, stops about an arm's length away, and stops half a second after the last tag reading was measured. It then says it cannot find the tag, and waits. The Arduino never sees the tag itself: each reading gives one `W` line, which also runs out after half a second. An edge, a tilt, a stuck wheel, a sensor fault, a dropped power line, a restart or a lost heartbeat ends following until someone presses "Follow me" again. Something in the way only makes it wait.
-- **Following does not work yet.** It needs a wrist-tag reader that is not written, which has to work out the bearing from the two radios. They sit 70 mm apart, and radio distances are often wrong by about that much or more, so test on the bench whether they can tell left from right at all. Until one is passed to `createBody({ tag })`, the button stays hidden and the app says following is not set up.
+- Following uses a tag the child wears, and no camera. The app's words say "wrist tag"; the tag in this guide is worn at the waist. The reader in `server/tag.mjs` tells the body where the tag is, about ten times a second. The Pi's `body.seen(bearing, metres, age)` steers toward the tag, stops about an arm's length away, and stops half a second after the last tag reading was measured. It then says it cannot find the tag, and waits. If the tag stays away for about 20 seconds more, following ends, so Nova does not set off much later when someone walks past. The Arduino never sees the tag itself: each reading gives one `W` line, which also runs out after half a second. An edge, a tilt, a stuck wheel, a sensor fault, a dropped power line, a restart or a lost heartbeat ends following until someone presses "Follow me" again. Something in the way only makes it wait.
+- The "Follow me" button shows only while the reader hears both radios and is sure of the tag's direction. With no radios, with one missing, or with radios too noisy to tell left from right, it stays hidden and the app says that following is not set up. While Nova follows, the button stays, to switch following off.
+- **Following has never been tried on a real Nova.** See [the follow radios](#the-follow-radios) for what the reader does, and for the bench test that says whether your radios can tell left from right at all.
+
+## The follow radios
+
+**Nothing in this part has run on a real radio.** The board was chosen from its maker's pages. The sketch compiles. The reader was tested against made-up distances. Read it all before buying anything.
+
+### The parts
+
+Three [Makerfabs ESP32 UWB](https://wiki.makerfabs.com/ESP32_UWB.html) boards, the plain version with a DW1000 radio chip. Each has an ESP32 and a micro-USB socket, and is programmed like an Arduino. Two sit in Nova's rear hump, 70 mm apart. The third is the tag.
+
+- **The tag is not a coin-cell tag.** This board needs far more power than a coin cell gives. It runs from its USB socket, so the tag is a board in a closed case with a small power bank, in a pouch on a belt or in a pocket. That is bulkier than a wrist band, and a lead is one more thing to keep short and tucked away. A true wrist tag needs other hardware, which is not designed.
+- **The app's words do not fit this tag yet.** Nova says "I cannot find your wrist tag", and the companion app says "wrist tag" too. Tell the child that this means the pouch. Holding a wrist toward Nova does nothing.
+- A tag worn at the back of the waist is in Nova's view while the child walks ahead of it. A tag on a wrist swings, and the child's body is often in the way.
+
+### The sketch
+
+One sketch, loaded three ways. It uses the DW1000 library by Thomas Trojer at a fixed version, the same one the board's maker starts from.
+
+```sh
+cd firmware/tag
+pio run -e left -t upload     # the radio on Nova's left
+pio run -e right -t upload    # the radio on Nova's right
+pio run -e wrist -t upload    # the tag
+```
+
+The tag asks both body radios for their distance. By the library's own timing that should be about eight times a second, which has not been measured. Each body radio prints one line for each answer, at 115200 baud:
+
+```
+U L 513 120344 1532 2B
+```
+
+| Field | Meaning |
+|---|---|
+| `U` | A distance |
+| `L` or `R` | Which radio: Nova's left or right |
+| `513` | A count, 0 to 65535, one more each time, then from 0 again. A gap means a reading was lost |
+| `120344` | The radio's own clock, in milliseconds since it started |
+| `1532` | The distance to the tag, in millimetres |
+| `2B` | A check: every character before its space, XORed together, as two capital hex digits |
+
+A line that is not exactly this, or whose check does not fit, is thrown away. The check is a small one. It catches a line that was cut off or run together with the next, not every possible error.
+
+### Can two radios 70 mm apart tell left from right?
+
+The direction comes from the difference between the two distances. With the tag 30 degrees to one side that difference is 35 mm, and it is never more than 70 mm. The distance to the tag does not come into it.
+
+| One reading is off by about | The reader's direction is unsure by about | What the reader does (made-up radios, tag 30 degrees to one side) |
+|---|---|---|
+| 10 mm | 6 degrees | Gives a direction in every look, never the wrong side, about 10 degrees off |
+| 20 mm | 12 degrees | Gives a direction in about 1 look out of 2, so Nova would stop and start |
+| 30 mm | 18 degrees | Says nothing, or almost nothing |
+| 50 mm | 30 degrees | Says nothing |
+| 100 mm | No idea at all | Says nothing |
+
+- "Off by" means one standard deviation, with errors that change from reading to reading. The middle column is for four pairs of readings averaged, which is what half a second gives.
+- **The author of a well-known guide to these boards gives 100 mm for one reading.** If that holds for the difference between two radios side by side, following will not work with them. Part of that error may be the same for both radios and cancel out. Nobody has measured this here.
+- An error that stays the same for a while, such as a body or a door frame in the way of one radio, does not average away, and the reader cannot see it. It can make Nova turn the wrong way with full confidence. The sums above do not cover that.
+- Two radios cannot tell front from back. A tag behind Nova looks like one in front. Nova then turns the right way round, but in a curve, and may roll away from the child first.
+- A child walking toward or away from Nova moves about 1.4 mm each millisecond. If the two radios do not measure at the same moment, that adds a false difference: 5 ms apart is 7 mm, which is 6 degrees.
+
+### What the reader does
+
+- It pairs a left and a right reading only if they were measured within 40 ms of each other.
+- It uses pairs from the last half second, needs three at least, and the newest must be under a quarter second old. A pair far from the others is left out.
+- It measures how much the pairs jump about, over the last 8 seconds, and over each half second of the last second as well. The worst figure counts, so radios that turn noisy are not trusted for long. If the averaged difference is unsure by more than 18 mm, which is 15 degrees, **it says nothing**, and the body's own rule stops the wheels half a second after the last reading. Nova then says it cannot find the tag. It does not drive on a figure it knows to be a guess.
+- **It cannot see noise that has not shown yet.** For about half a second after quiet radios turn noisy, as when the child turns and their body comes between, it still averages readings from before and can give a direction. With made-up radios that went from 8 mm to 50 mm it did so in about 4 of the next 50 looks, 3 of them in the first half second, and in about 1 try out of 6 one of those was more than 30 degrees off. With 30 mm it was about 13 of 50 looks. Each such look can turn the wheels for up to half a second.
+- The distance it gives is the middle one of its pairs, not their average. So one exchange in which both radios read far too long does not make the tag look further away. Two such in half a second still can.
+- The direction it gives is pulled toward straight ahead by as much as it is unsure. So it turns a little less than it should, and never because of noise alone.
+- It tells the body how old the readings really are, from each radio's own clock. A line that waited in a buffer counts as old. After a port opens or a radio restarts, its first 0.3 seconds are not used.
+- A lost port is tried again after 3 seconds, then 6, 12, 24 and every 30. Rubbish on the line, one radio alone, or two radios that both say "left" all end in no reading.
+- It only ever calls `body.seen()`. Every stop, the go button, the settings and the grown-up lock work as before.
+
+### Bench test for the radios
+
+Do this before the body is closed, and again after. MyVerse must not be running. Find the ports with `ls /dev/serial/by-id/`.
+
+1. **Set the distances.** Each board has its own antenna delay, and with the start value the distance can be wrong by a metre. Run `NOVA_TAG=<left>,<right> node scripts/tag-bench.mjs --watch`, and hold the tag exactly 2 m from the hump. If a radio shows more than 2 m, raise its `ANTENNA_DELAY` in `firmware/tag/platformio.ini`, and lower it for less: one step is about 5 mm. Load the sketch again. Leave the tag's own figure as it is. Repeat until both show 2 m to within 5 cm. Then check at 1 m and 4 m.
+2. **Left from right at 1 m.** Run `NOVA_TAG=<left>,<right> node scripts/tag-bench.mjs --metres 1` and follow its three steps: tag straight ahead, then half a metre to Nova's left, then to its right. It shows the distances, the noise it measures, and ends with `VERDICT: can tell left from right at 1 metres` or `VERDICT: cannot tell left from right at 1 metres`.
+3. **And at 3 m:** `--metres 3`.
+4. If it says the radios are in each other's place, swap their leads or their sketches, and start again.
+5. **If either verdict is "cannot", stop here.** Leave `NOVA_TAG` out. Nova still plays, drives and talks.
+6. If both say "can", they also print an offset. The two offsets must be within 10 mm of each other. Start MyVerse with `NOVA_TAG_TRIM` set to it.
+7. Wheels in the air, a grown-up wearing the tag: press "Follow me". The wheels should turn toward the tag's side, and stop within a second when the tag is switched off.
+8. On the floor, a grown-up first, in a clear room: walk slowly, turn, stop. Nova must stay about an arm's length away, and stop when you cover the tag. The distance it keeps comes from the radios, so a wrong distance lets it come closer. The front sensors still stop it 25 cm from anything they can see.
+9. Do bench test step 9.10 of the main list while Nova follows.
 
 ## Safety
 
-- An adult builds it. Small parts and wires stay inside a screwed body. The wrist tag has a coin cell, which is very dangerous if swallowed: keep its lid screwed shut.
+- An adult builds it. Small parts and wires stay inside a screwed body. The tag described here has no coin cell. If you ever use one that has, a coin cell is very dangerous if swallowed: keep its lid screwed shut.
+- The tag's case stays closed, and its lead short and inside the pouch. A lead or strap must never go round a child's neck.
 - Leave no gap a finger can enter at the wheels, neck, ears or tail.
 - **Tie long hair back** when playing on the floor with Nova, and keep strings, laces and fringed rugs away from the wheels. If hair is caught, switch the power off first, then roll the wheel back by hand.
 - Hard floors and thin mats only. Not on tables, and not near stairs or water.

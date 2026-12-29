@@ -13,6 +13,7 @@ import { Universe } from '../src/shared/universe.js'
 import { STOPS, NEEDS_BUTTON } from '../src/shared/stops.js'
 import { createDoor, isStop } from '../src/shared/lock.js'
 import { createBody } from './body.mjs'
+import { createTagReader } from './tag.mjs'
 import { openPin } from './pin.mjs'
 
 const squash = promisify(gzip)
@@ -88,7 +89,10 @@ async function trim(file, log) {
   } catch (e) { log(`Could not remove an old damaged save: ${e.message}`) } // tried again at the next start
 }
 
-export async function startServer({ port = 8080, dist = path.join(root, 'dist'), file = path.join(root, 'data', 'universe.json'), serial, Serial, speech = false, log = console.log, clock } = {}) {
+// How long Nova waits for a tag that has gone quiet before following ends. Longer, and it could start to move when nobody expects it.
+export const TAG_WAIT_MS = 20000
+
+export async function startServer({ port = 8080, dist = path.join(root, 'dist'), file = path.join(root, 'data', 'universe.json'), serial, Serial, tag, tagSerial, tagTrim, tagClock, tagWait = TAG_WAIT_MS, speech = false, log = console.log, clock } = {}) {
   await makeFolder(path.dirname(file), log)
   let saved = null, damaged = false
   // A save that is there but cannot be read just now may be fine, so it is left alone and nothing starts.
@@ -212,8 +216,21 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))
   })
 
+  // The wrist-tag reader, if its radios are plugged in and named in NOVA_TAG. It only ever calls body.seen(),
+  // so every rule of the body still holds: the settings, the go button, each stop and the half second.
+  let quiet = null
+  const reader = await createTagReader({
+    paths: tag, Serial: tagSerial, trim: tagTrim, log, now: tagClock,
+    onSeen: (bearing, metres, age) => body?.seen(bearing, metres, age),
+    onLive(yes) {
+      clearTimeout(quiet)
+      // A tag that stays away ends following, so Nova does not set off much later when someone walks past.
+      if (!yes) quiet = setTimeout(() => { if (body.following()) { body.follow(false); broadcast(roamNews()) } }, tagWait)
+      if (body) broadcast(roamNews())
+    },
+  })
   body = await createBody({
-    path: serial, Serial, speech, log,
+    path: serial, Serial, speech, log, tag: !!reader,
     onTouch: () => apply({ t: 'touch' }),
     onStatus: (connected) => broadcast({ t: 'body', connected }),
     onEvent: stopNews,
@@ -245,7 +262,9 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   }
   // The body follows the same rule: voice, moving and driving go off at once, and on only when the save has it.
   const heard = () => whole({ settings: universe.state.settings }).settings
-  const roamNews = () => ({ t: 'roam', following: body.following(), canFollow: body.canFollow(), stop: body.reason() })
+  // The Follow button shows only while the reader really delivers. While Nova follows it stays, to switch following off.
+  const tagReady = () => !!reader?.delivering()
+  const roamNews = () => ({ t: 'roam', following: body.following(), canFollow: body.canFollow() && (tagReady() || body.following()), stop: body.reason() })
   // Nova says why it stopped, but not over and over when the same thing keeps happening.
   let told = null, toldAt = 0
   function stopNews(why) {
@@ -274,7 +293,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     // Driving is not part of the adventure, so it is never stored: after a restart the robot stands still.
     if (msg?.t === 'drive') return body.drive(Number(msg.x), Number(msg.y))
     if (msg?.t === 'stop') { body.stop(); return broadcast(roamNews()) }
-    if (msg?.t === 'follow') { body.follow(msg.on === true); return broadcast(roamNews()) }
+    if (msg?.t === 'follow') { body.follow(msg.on === true && tagReady()); return broadcast(roamNews()) }
     const before = { ...universe.state.settings }
     const out = universe.handle(msg)
     if (out.length || msg.t === 'active') { dirty = true; tick++ }
@@ -357,6 +376,8 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     async close() {
       clearInterval(saver); clearInterval(heartbeat)
       for (const c of wss.clients) c.terminate()
+      clearTimeout(quiet)
+      reader?.close()
       body.close()
       await new Promise((ok) => server.close(ok))
       await keeper.settled() // a PIN may still be on its way to the disk
@@ -366,7 +387,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const app = await startServer({ port: +(process.env.PORT ?? 8080), serial: process.env.NOVA_SERIAL, speech: process.env.NOVA_SPEECH === '1' })
+  const app = await startServer({ port: +(process.env.PORT ?? 8080), serial: process.env.NOVA_SERIAL, tag: process.env.NOVA_TAG, tagTrim: process.env.NOVA_TAG_TRIM ?? 0, speech: process.env.NOVA_SPEECH === '1' })
   console.log('MyVerse is running. Open one of these on the same Wi-Fi:')
   const hosts = Object.values(os.networkInterfaces()).flat().filter((i) => i.family === 'IPv4').map((i) => (i.internal ? 'localhost' : i.address))
   for (const h of hosts) console.log(`  Game       http://${h}:${app.port}/\n  Companion  http://${h}:${app.port}/companion`)

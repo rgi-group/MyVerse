@@ -10,6 +10,7 @@ import path from 'node:path'
 import { WebSocket } from 'ws'
 import { startServer } from '../server/index.mjs'
 import { createBody } from '../server/body.mjs'
+import { rangeLine } from '../server/tag.mjs'
 import { STOPS, NEEDS_BUTTON } from '../src/shared/stops.js'
 import { randomGenome } from '../src/shared/genome.js'
 
@@ -1084,4 +1085,51 @@ test('a tag that goes quiet while something is in the way is reported once the w
   it.hear('X ok\n') // the tag was heard in time, so nothing is missing
   assert.equal(body.reason(), null)
   body.close()
+})
+
+test('the Follow button shows only while the wrist-tag reader delivers, and following ends when the tag stays away', async (t) => {
+  let port, radio
+  const sent = []
+  class Serial extends EventEmitter {
+    constructor() { super(); port = this }
+    open(cb) { this.isOpen = true; cb(null) }
+    write(line) { if (String(line).startsWith('W')) sent.push(String(line).trim()) }
+    close() { this.isOpen = false }
+  }
+  class Radio extends EventEmitter {
+    constructor({ path }) { super(); assert.equal(path, 'radios'); radio = this }
+    open(cb) { this.isOpen = true; cb(null) }
+    close() { this.isOpen = false; this.emit('close') }
+  }
+  const { app } = await boot(t, JSON.stringify({ version: 1, settings: { motion: true, roam: true } }), { serial: 'x', Serial, tag: 'radios', tagSerial: Radio, tagWait: 400 })
+  const phone = connect(app.port)
+  // The radios are plugged in but have said nothing yet: no button, and asking anyway starts nothing.
+  assert.equal((await phone.until((m) => m.t === 'roam')).canFollow, false)
+  port.emit('data', Buffer.from('R\n'))
+  phone.send(JSON.stringify({ t: 'follow', on: true }))
+  await new Promise((ok) => setTimeout(ok, 100))
+  assert.equal(phone.seen.filter((m) => m.t === 'roam').at(-1).following, false)
+  // The tag is 3 m straight ahead. Twenty readings a second from each radio, as the sketch prints them.
+  let n = 0
+  const talk = setInterval(() => {
+    const ms = Math.round(performance.now())
+    radio.emit('data', Buffer.from(`${rangeLine('L', n, ms, 3000)}\n${rangeLine('R', n++, ms, 3000)}\n`))
+  }, 50)
+  t.after(() => clearInterval(talk))
+  await phone.until((m) => m.t === 'roam' && m.canFollow)
+  assert.ok(sent.every((l) => l === 'W 0 0')) // hearing the tag moves nothing by itself
+  phone.send(JSON.stringify({ t: 'follow', on: true }))
+  await phone.until((m) => m.t === 'roam' && m.following)
+  await new Promise((ok) => setTimeout(ok, 400))
+  assert.equal(sent.at(-1), 'W 48 48')
+  // The tag goes quiet. Nova stops and says so, and the button stays, to switch following off.
+  clearInterval(talk)
+  const quiet = await phone.until((m) => m.t === 'roam' && m.stop === 'tag')
+  assert.equal(sent.at(-1), 'W 0 0')
+  assert.deepEqual([quiet.following, quiet.canFollow], [true, true])
+  // It stays away: following ends by itself, and the button goes.
+  const over = await phone.until((m) => m.t === 'roam' && !m.following && phone.seen.indexOf(m) > phone.seen.indexOf(quiet))
+  assert.equal(over.canFollow, false)
+  assert.ok(!sent.slice(sent.lastIndexOf('W 48 48') + 1).some((l) => l !== 'W 0 0'))
+  await app.close()
 })
