@@ -94,3 +94,30 @@ export const INGREDIENTS = [
   { key: 'plastic', label: 'Plastic', needed: false, why: 'Plastic is made by people. Early life had none.' },
 ]
 export const seedGenome = (id) => randomGenome(rng(id))
+
+// Nova's printed body has pieces that click on and off. These are all the pieces there are:
+// two kinds of ears, two kinds of tail and one snout. A face with no snout piece is the other choice.
+export const SWAP_PIECES = {
+  ears: { long: 'long ears', round: 'round ears' },
+  tail: { long: 'long tail', short: 'short tail' },
+  snout: { cone: 'cone snout', none: 'no snout' },
+}
+// Which pieces match a creature. The rule is our own invention, kept simple enough to say out loud:
+// little fur gives long ears, big fins give a long tail, small eyes give a snout.
+// Returns null for anything that is not a genome.
+export function buildCard(genome) {
+  if (!isGenome(genome)) return null
+  const t = traits(genome)
+  const ears = t.fur < 0.5 ? 'long' : 'round', tail = t.fins >= 0.5 ? 'long' : 'short', snout = t.eyes < 0.5 ? 'cone' : 'none'
+  return {
+    ears, tail, snout,
+    // What a grown-up does, one line for each place on the body.
+    steps: [`Click on the ${SWAP_PIECES.ears[ears]}.`, `Click on the ${SWAP_PIECES.tail[tail]}.`, snout === 'cone' ? 'Click on the cone snout.' : 'Leave the snout off.'],
+    // Why, for the child, in the same order.
+    why: [
+      ears === 'long' ? 'It has little fur, so it gets long ears.' : 'It is fluffy, so it gets round ears.',
+      tail === 'long' ? 'It has big fins, so it gets a long tail.' : 'It has small fins, so it gets a short tail.',
+      snout === 'cone' ? 'It has small eyes, so it gets a snout to sniff with.' : 'It has big eyes, so it needs no snout.',
+    ],
+  }
+}

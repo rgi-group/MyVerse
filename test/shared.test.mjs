@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { solarPlanets, imaginedPlanets, exoPlanets, environment } from '../src/shared/worlds.js'
-import { fitness, evolve, breed, randomGenome, cycleBase, traits, isGenome, GENES } from '../src/shared/genome.js'
+import { fitness, evolve, breed, randomGenome, cycleBase, traits, isGenome, GENES, buildCard, SWAP_PIECES } from '../src/shared/genome.js'
 import { rng } from '../src/shared/rng.js'
 import { newBrain, observe, answer, novaView, MISSIONS, favourite } from '../src/shared/brain.js'
 import { FACTS } from '../src/shared/facts.js'
@@ -548,4 +548,422 @@ test('a creature set free just before a start over is not offered in the adventu
   assert.equal(lab.lost({}), null)
   lab.restarted('a') // that start over was lost before it was saved
   assert.deepEqual(lab.lost({}), draft)
+})
+
+// ---- The submarine ------------------------------------------------------------------------
+test('only worlds with a sea can be dived in, and each sea says what is real', async () => {
+  const { ocean, SUNK } = await import('../src/shared/worlds.js')
+  const { FINDS } = await import('../src/shared/universe.js')
+  const sol = solarPlanets().flatMap((p) => [p, ...p.moons]), named = (n) => sol.find((p) => p.name === n)
+  assert.deepEqual(sol.filter((p) => ocean(p)).map((p) => p.name), ['Earth', 'Europa', 'Titan'])
+  const earth = ocean(named('Earth')), europa = ocean(named('Europa')), titan = ocean(named('Titan'))
+  assert.ok(earth.real && europa.real && titan.real)
+  assert.equal(earth.kind, 'water')
+  assert.equal(europa.kind, 'ice')
+  assert.equal(europa.floor, false) // the real sea floor is far below the dive
+  assert.equal(titan.kind, 'methane')
+  for (const sea of [earth, europa]) assert.ok(sea.zones.length >= 3) // three real facts on the way down
+  assert.ok(earth.finds.every((f) => f.real))
+  assert.ok(europa.finds.every((f) => !f.real) && titan.finds.every((f) => !f.real)) // nobody has seen those yet
+  assert.equal(ocean({ gravity: 1, temp: 288, radius: 1 }), null) // not a whole world
+  assert.equal(ocean(null), null)
+
+  const star = { id: 'u:9,9,9', name: 'Test', absmag: 4.8 }
+  const others = [...Array.from({ length: 40 }, (_, i) => imaginedPlanets({ ...star, id: `u:${i},0,0` })).flat(),
+    ...exoPlanets([['Wet b', 1, 1, 365, 1, 280, 2020], ['Cold b', 1, 1, 900, 3, 150, 2020], ['Big b', 11, 300, 900, 3, 150, 2020]], star)]
+  const seas = others.map((p) => [p, ocean(p)]).filter(([, sea]) => sea)
+  assert.ok(seas.some(([, sea]) => sea.kind === 'water') && seas.some(([, sea]) => sea.kind === 'ice'))
+  for (const [p, sea] of seas) {
+    assert.equal(sea.real, false, p.id)
+    assert.match(sea.note, /imagined/, p.id)
+    assert.ok(sea.finds.every((f) => !f.real), p.id)
+    assert.deepEqual(ocean(p), sea) // the same sea for everyone
+  }
+  assert.equal(ocean(others.find((p) => p.type === 'gas')), null)
+  assert.equal(ocean(others.find((p) => p.id === 'exo:Big b')), null)
+  assert.match(ocean(others.find((p) => p.id === 'exo:Wet b')).note, /planet is real. Its sea is imagined/)
+
+  for (const [p, sea] of [...seas, ...[earth, europa, titan].map((s) => [{ id: 'sol' }, s])]) {
+    assert.equal(sea.zones[0].from, 0, p.id)
+    assert.ok(sea.zones.every((z, i) => z.from < sea.deep && (!i || z.from > sea.zones[i - 1].from)), p.id)
+    assert.ok(sea.deep >= 100 && sea.dim > 0 && sea.top > 0 && sea.per > 0, p.id)
+    assert.ok(sea.finds.length >= 1 && sea.finds.every((f) => FINDS.includes(f.shape) && f.at >= 0 && f.at <= 1), p.id)
+    assert.equal(new Set(sea.finds.map((f) => f.shape)).size, sea.finds.length, p.id)
+    // Short and plain: no sentence a six-year-old has to hold their breath for.
+    for (const text of [sea.note, ...sea.zones.map((z) => z.fact), ...sea.finds.map((f) => f.fact)]) {
+      for (const s of text.split(/(?<=[.!?]) /)) assert.ok(s.split(' ').length <= 20, s)
+    }
+  }
+  assert.ok(SUNK.length === 2 && SUNK.every((i) => Number.isInteger(i) && i >= 0 && i < GEMS))
+})
+
+test('light fades and the squeeze grows on the way down', async () => {
+  const { ocean, seaLight, seaPress, seaZone } = await import('../src/shared/worlds.js')
+  const sol = solarPlanets().flatMap((p) => [p, ...p.moons])
+  const earth = ocean(sol.find((p) => p.name === 'Earth')), europa = ocean(sol.find((p) => p.name === 'Europa'))
+  assert.equal(seaLight(earth, 0), 1)
+  assert.equal(seaLight(earth, -5), 1)
+  let last = 2
+  for (let m = 0; m <= earth.deep; m += 50) { const k = seaLight(earth, m); assert.ok(k < last && k > 0); last = k }
+  assert.ok(seaLight(earth, earth.deep) < 0.01) // the midnight zone
+  assert.ok(seaLight(europa, 300) < 0.01) // dark soon under the ice
+  assert.equal(seaPress(earth, 0), 1)
+  assert.ok(Math.abs(seaPress(earth, 10) - 2) < 1e-9) // 10 metres of sea press as hard as all the air
+  assert.ok(Math.abs(seaPress(earth, 1000) - 101) < 1e-9)
+  // The same water presses far more gently where gravity is weak.
+  assert.ok(seaPress(europa, 100) - seaPress(europa, 0) < (seaPress(earth, 100) - seaPress(earth, 0)) / 5)
+  assert.equal(seaZone(earth, 0).name, 'Sunlight zone')
+  assert.equal(seaZone(earth, 199).name, 'Sunlight zone')
+  assert.equal(seaZone(earth, 200).name, 'Twilight zone')
+  assert.equal(seaZone(earth, earth.deep).name, 'Midnight zone')
+  assert.equal(seaZone(earth, -3).name, 'Sunlight zone')
+})
+
+test('the dive experiment is only asked where there is a sea, and counts like the others', async () => {
+  const { ocean } = await import('../src/shared/worlds.js')
+  const sol = solarPlanets().flatMap((p) => [p, ...p.moons])
+  for (const p of sol) assert.equal(experimentsFor(p).some((e) => e.id === 'dive'), !!ocean(p), p.name)
+  const dive = (n) => experimentsFor(sol.find((p) => p.name === n)).find((e) => e.id === 'dive')
+  assert.equal(dive('Earth').options[dive('Earth').answer], 'About the same')
+  // Europa used to be marked "More gently" from its weak gravity alone, while the gauge beside it read 253 against 101.
+  assert.equal(dive('Europa').options[dive('Europa').answer], 'Harder')
+  assert.match(dive('Europa').result, /presses about 253 times as hard as the air at home\. The sea on Earth presses 101 times as hard at that depth/)
+  assert.match(dive('Europa').result, /each metre adds less squeeze\. But the thick ice on top presses hard as well/)
+  assert.equal(dive('Titan').options[dive('Titan').answer], 'More gently')
+  const exo = exoPlanets([['Wet b', 1.5, 6, 365, 1, 280, 2020]], { id: 's:1', name: 'S', absmag: 4.8 })[0]
+  const heavy = experimentsFor(exo).find((e) => e.id === 'dive')
+  assert.equal(heavy.options[heavy.answer], 'Harder')
+  assert.match(heavy.result, /The sea here is imagined/)
+  for (const e of [dive('Earth'), dive('Europa'), dive('Titan'), heavy]) assert.ok(e.options.length === 3 && e.q && e.test && e.result)
+  // The answer is always the one the depth gauge shows at the bottom, next to Earth's sea at the same depth.
+  const { seaPress } = await import('../src/shared/worlds.js')
+  const home = ocean(sol.find((p) => p.name === 'Earth')), star = { id: 's:2', name: 'T', absmag: 4.8 }
+  const many = [...sol, ...Array.from({ length: 60 }, (_, i) => imaginedPlanets({ ...star, id: `u:${i},1,2` })).flat(),
+    ...exoPlanets(Array.from({ length: 40 }, (_, i) => [`D${i} b`, 0.5 + (i % 8) * 0.2, 0.1 + (i % 9) * 0.7, 365, 1, i % 2 ? 150 : 285, 2020]), star)]
+  const kinds = new Set()
+  let lids = 0
+  for (const p of many) {
+    const sea = ocean(p), e = experimentsFor(p).find((x) => x.id === 'dive')
+    if (!sea) continue
+    const here = seaPress(sea, sea.deep), there = seaPress(home, sea.deep)
+    assert.equal(e.answer, here < there * 0.8 ? 0 : here <= there * 1.25 ? 1 : 2, p.id)
+    kinds.add(`${sea.kind}${e.answer}`)
+    if (sea.kind === 'ice' && e.answer !== (sea.per < 0.08 ? 0 : sea.per <= 0.125 ? 1 : 2)) lids++
+    if (p.id !== 'sol:Earth') assert.ok(e.result.includes(` ${here >= 100 ? Math.round(here).toLocaleString('en') : Number(here.toPrecision(2))} times as hard as the air at home`), p.id)
+    assert.doesNotMatch(e.result, /undefined|NaN/, p.id)
+  }
+  assert.ok(lids > 0) // seas where the ice on top changes the answer were looked at
+  for (const k of ['water0', 'water2', 'ice0', 'ice2']) assert.ok(kinds.has(k), k)
+
+  const u = new Universe()
+  assert.ok(EXPERIMENTS.includes('dive'))
+  const out = u.handle({ t: 'experiment', id: 'dive', right: true })
+  assert.match(out.find((m) => m.t === 'nova').say, /Your guess was right/)
+  assert.equal(u.state.brain.counts.experiment, 1)
+  assert.equal(u.state.brain.counts.goodGuess, 1)
+})
+
+test('what the submarine finds is saved the same way as on land', async () => {
+  const { ocean, SUNK } = await import('../src/shared/worlds.js')
+  const u = new Universe()
+  for (const p of solarPlanets().flatMap((q) => [q, ...q.moons]).filter((q) => ocean(q))) {
+    const sea = ocean(p)
+    for (const i of SUNK) assert.ok(u.handle({ t: 'collect', world: p.id, i }).some((m) => m.t === 'world'), p.name)
+    assert.deepEqual(u.handle({ t: 'collect', world: p.id, i: SUNK[0] }), []) // not twice
+    u.handle({ t: 'scan', world: p.id, kinds: [...sea.finds.map((f) => f.shape), 'gem'] })
+    assert.deepEqual(u.world(p.id).found, sea.finds.map((f) => f.shape), p.name)
+  }
+  // It survives a reload: the saved state is all there is.
+  const again = new Universe(JSON.parse(JSON.stringify(u.state)))
+  assert.deepEqual(again.world('sol:Europa').gems, SUNK)
+  assert.deepEqual(again.world('sol:Earth').found, ['tree', 'cap', 'rock'])
+  const log = logbook(again.snapshot().nova, again.snapshot().worlds, {})
+  assert.equal(new Map(log.stats).get('Glow gems'), '6')
+  assert.equal(new Map(log.stats).get('Things scanned'), '5')
+  assert.equal(again.snapshot().nova.counts.gem, 6)
+})
+
+test('Nova can teach the sea facts, each from a landing the game really reports', () => {
+  const sea = ['sea-dark', 'sea-press', 'enceladus', 'europa-dark']
+  for (const id of sea) assert.ok(FACTS.some((f) => f.id === id), id)
+  const landings = { 'sea-dark': ['Earth', 'temperate'], 'sea-press': ['Earth', 'temperate'], enceladus: ['Europa', 'ice'], 'europa-dark': ['Europa', 'ice'] }
+  for (const id of sea) {
+    const u = new Universe()
+    for (let i = 0; i < 12 && !u.state.brain.facts[id]; i++) u.handle({ t: 'event', kind: 'land', name: 'There', tags: landings[id] }, 1e6 + i)
+    assert.ok(u.state.brain.facts[id], id)
+  }
+})
+
+// A genome with every gene in the middle, except the ones given: 0 is the lowest value, 1 the highest.
+const withGenes = (set) => GENES.map((g) => (g.key in set ? (set[g.key] ? 'TTT' : 'AAA') : 'CAA')).join('')
+
+test('a creature decides which printed pieces Nova wears, from the pieces that exist', () => {
+  // The body has two kinds of ears, two kinds of tail and one snout, and nothing else.
+  assert.deepEqual(SWAP_PIECES, { ears: { long: 'long ears', round: 'round ears' }, tail: { long: 'long tail', short: 'short tail' }, snout: { cone: 'cone snout', none: 'no snout' } })
+  const smooth = buildCard(withGenes({ fur: 0, fins: 1, eyes: 0 }))
+  assert.deepEqual([smooth.ears, smooth.tail, smooth.snout], ['long', 'long', 'cone'])
+  assert.deepEqual(smooth.steps, ['Click on the long ears.', 'Click on the long tail.', 'Click on the cone snout.'])
+  const fluffy = buildCard(withGenes({ fur: 1, fins: 0, eyes: 1 }))
+  assert.deepEqual([fluffy.ears, fluffy.tail, fluffy.snout], ['round', 'short', 'none'])
+  assert.deepEqual(fluffy.steps, ['Click on the round ears.', 'Click on the short tail.', 'Leave the snout off.'])
+  // Only fur, fins and eyes count: the other genes change nothing.
+  assert.deepEqual(buildCard(withGenes({ fur: 1, fins: 0, eyes: 1, size: 1, legs: 0, hue: 1, leaf: 1, reach: 0 })), fluffy)
+  // The same creature always gives the same card, every creature gives a whole one, and all eight cards can be made.
+  const r = rng('cards'), seen = new Set()
+  for (let i = 0; i < 400; i++) {
+    const g = randomGenome(r), c = buildCard(g)
+    assert.deepEqual(buildCard(g), c)
+    assert.ok(c.ears in SWAP_PIECES.ears && c.tail in SWAP_PIECES.tail && c.snout in SWAP_PIECES.snout)
+    assert.equal(c.steps.length, 3)
+    assert.equal(c.why.length, 3)
+    for (const line of [...c.steps, ...c.why]) assert.ok(line.length <= 60 && line.endsWith('.'), line)
+    seen.add(c.ears + c.tail + c.snout)
+  }
+  assert.equal(seen.size, 8)
+  for (const bad of [null, undefined, '', 'ACGT', 5, {}, 'X'.repeat(24)]) assert.equal(buildCard(bad), null)
+})
+
+test('the creature chosen as Nova\'s look is saved, told to every screen, and never moves the robot', () => {
+  let u = new Universe()
+  assert.equal(u.snapshot().look, null)
+  const g = withGenes({ fur: 0 }), other = withGenes({ fur: 1 })
+  for (const bad of [{ t: 'look' }, { t: 'look', genome: 'XYZ' }, { t: 'look', genome: 5 }, { t: 'look', genome: { genome: g } }]) assert.deepEqual(u.handle(bad), [])
+  // The only news is the look itself: no words and no mood from Nova, which are what the body reacts to.
+  assert.deepEqual(u.handle({ t: 'look', genome: g }), [{ t: 'look', look: { genome: g } }])
+  assert.deepEqual(u.handle({ t: 'look', genome: g }), []) // the same again changes nothing
+  assert.equal(u.state.brain.xp, 0)
+  assert.equal(u.state.brain.mood, 'happy')
+  assert.deepEqual(u.snapshot().look, { genome: g })
+  // Only one creature at a time, and it survives a restart.
+  u.handle({ t: 'look', genome: other })
+  u = new Universe(JSON.parse(JSON.stringify(u.state)))
+  assert.deepEqual(u.snapshot().look, { genome: other })
+  // Meant for an earlier adventure: not taken.
+  assert.deepEqual(u.handle({ t: 'look', genome: g, run: 'another' }), [])
+  assert.deepEqual(u.handle({ t: 'look', genome: null }), [{ t: 'look', look: null }])
+  assert.deepEqual(u.handle({ t: 'look', genome: null }), [])
+  // A start over forgets it, and a save edited by hand cannot bring in anything but a genome.
+  u.handle({ t: 'look', genome: g })
+  u.handle({ t: 'reset' })
+  assert.equal(u.snapshot().look, null)
+  assert.equal(new Universe({ version: 1, look: { genome: '<b>', name: 'x' } }).snapshot().look, null)
+  assert.deepEqual(new Universe({ version: 1, look: { genome: g, extra: '<b>' } }).snapshot().look, { genome: g })
+  assert.equal(new Universe({ version: 1 }).snapshot().look, null) // a save from before there was a look
+})
+
+test('the scanner tells each thing a fact of its own', async () => {
+  const { scanFacts } = await import('../src/game/finds.js')
+  // On Earth the rock used to be given the fact about trees.
+  assert.match(scanFacts('sol:Earth').tree, /trees/)
+  assert.doesNotMatch(scanFacts('sol:Earth').rock, /tree/)
+  assert.match(scanFacts('sol:Earth').rock, /rocks/)
+  // An imagined plant on a real world used to be given a real fact about the planet.
+  for (const p of solarPlanets().flatMap((q) => [q, ...(q.moons ?? [])])) {
+    const f = scanFacts(p.id)
+    assert.notEqual(f.rock, f.tree, p.id)
+    if (p.id !== 'sol:Earth') assert.equal(f.tree, 'Plants use light to make their food.', p.id)
+  }
+  assert.match(scanFacts('sol:Mars').rock, /Mars/)
+  assert.deepEqual(scanFacts('anywhere else'), { rock: 'Rocks are made of minerals, on every rocky world.', tree: 'Plants use light to make their food.' })
+})
+
+test('the first mission does not send a new player to where they already are', () => {
+  // A new game starts at the Sun, so "fly home to the Sun" made no sense there.
+  const first = novaView(newBrain()).mission
+  assert.equal(first.id ?? MISSIONS.find((m) => m.text === first.text).id, 'mars')
+  assert.doesNotMatch(first.text, /fly home/i)
+  assert.match(first.text, /Mars/)
+  for (const m of MISSIONS) assert.ok(m.text.length <= 48, m.text) // short enough for one or two lines by Nova's face
+})
+
+// ---- The sea as it is drawn -------------------------------------------------------------
+// The real sea of the game, run without a screen. Only the page around it is stood in for.
+async function seaStage() {
+  const heard = {}
+  const page = { addEventListener() {}, removeEventListener() {}, style: {}, getRootNode: () => page, clientWidth: 1200, clientHeight: 800, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1200, height: 800 }), setPointerCapture() {}, releasePointerCapture() {} }
+  page.ownerDocument = page
+  const stand = { matchMedia: () => ({ matches: true }), location: { search: '' }, addEventListener: (kind, fn) => { heard[kind] = fn }, removeEventListener() {}, document: { activeElement: null, querySelector: () => null, addEventListener() {}, removeEventListener() {} } }
+  const before = Object.keys(stand).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)])
+  for (const [k, v] of Object.entries(stand)) Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true })
+  const [{ createSea, LEVELS }, { worldLook }, { planetPalette }, worlds] = await Promise.all([import('../src/game/sea.js'), import('../src/game/look.js'), import('../src/game/system.js'), import('../src/shared/worlds.js')])
+  return {
+    LEVELS, heard, ...worlds,
+    // open(planet, onGem) gives the sea, with a few handles for a test.
+    open(planet, onGem) {
+      const sea = createSea(page, planet, worlds.ocean(planet), worldLook(planet, planetPalette(planet)), { onGem })
+      sea.sync({ gems: [] })
+      sea.camera.aspect = 1200 / 800
+      sea.camera.updateProjectionMatrix()
+      let time = 0
+      sea.run = (seconds) => { for (let i = 0; i < seconds * 60; i++) { time += 1 / 60; sea.update(1 / 60, time) } }
+      sea.at = () => sea.controls.target.clone() // where the submarine is
+      sea.gems = () => sea.scene.children.filter((c) => c.isGroup && c.children[0]?.geometry?.type === 'OctahedronGeometry')
+      sea.hill = () => sea.scene.children.find((c) => c.geometry?.type === 'CylinderGeometry' && c.geometry.parameters.radiusBottom === 13)
+      sea.tap = (v) => { sea.camera.updateMatrixWorld(); const s = v.clone().project(sea.camera); return sea.goTo((s.x + 1) / 2 * 1200, (1 - s.y) / 2 * 800, 1200, 800) }
+      return sea
+    },
+    close() { for (const [k, d] of before) if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k] },
+  }
+}
+const flatGap = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
+
+test('every sunken gem lies where the submarine can reach it', async () => {
+  const stage = await seaStage()
+  try {
+    const star = { id: 's:1', name: 'S', absmag: 4.8 }
+    const planets = stage.exoPlanets(Array.from({ length: 40 }, (_, i) => [`W${i} b`, 0.8 + (i % 7) * 0.15, 0.6 + (i % 5) * 0.5, 365, 1, 285, 2020]), star)
+    let hills = 0, moved = 0
+    for (const p of planets) {
+      if (stage.ocean(p)?.kind !== 'water') continue
+      const got = new Set(), sea = stage.open(p, (i) => got.add(i)), hill = sea.hill(), gems = sea.gems()
+      assert.equal(gems.length, stage.SUNK.length, p.id)
+      assert.ok(hill, p.id) // sea plants stand on a hill, and the submarine steers around it
+      hills++
+      const tall = hill.geometry.parameters.height, top = hill.position.y + tall / 2
+      for (const [k, g] of gems.entries()) {
+        // The submarine is kept 2.4 away from the side of the hill, and takes a gem from 2.6 away.
+        const wide = 3 + 10 * Math.min(1, Math.max(0, (top - g.position.y) / tall)), gap = flatGap(g.position, hill.position)
+        assert.ok(gap >= wide + 2.4, `${p.id} gem ${k} is ${gap.toFixed(1)} from the middle of a hill ${wide.toFixed(1)} wide there`)
+        assert.ok(Math.hypot(g.position.x, g.position.z) <= 56, p.id) // and inside the sea
+        if (gap > wide + 3.4 + 1e-6) continue
+        // This one stood in or against the hill and was moved out. The submarine really gets it.
+        moved++
+        const level = stage.LEVELS.findIndex((l) => Math.abs(-l * 40 - g.position.y) < 1e-6)
+        while (sea.level() < level) sea.deeper()
+        sea.run(8)
+        sea.steer(g.position)
+        sea.run(20)
+        for (let a = 0; a < 6 && !got.has(stage.SUNK[k]); a++) { sea.steer({ x: g.position.x + Math.cos(a) * 20, z: g.position.z + Math.sin(a) * 20 }); sea.run(8); sea.steer(g.position); sea.run(12) }
+        assert.ok(got.has(stage.SUNK[k]), `${p.id} gem ${k} at ${g.position.toArray().map((v) => v.toFixed(1))} cannot be collected`)
+        while (sea.higher()) { /* back to the top for the next gem */ }
+        sea.run(8)
+      }
+      sea.dispose()
+    }
+    assert.ok(hills >= 20 && moved >= 3, `${hills} hills, ${moved} gems moved`)
+  } finally { stage.close() }
+})
+
+test('a tap on the water steers the submarine to the tapped spot, not to the edge of the sea', async () => {
+  const stage = await seaStage()
+  try {
+    const earth = stage.solarPlanets().find((p) => p.id === 'sol:Earth')
+    const start = (level, lookFrom) => {
+      const sea = stage.open(earth)
+      for (let i = 0; i < level; i++) sea.deeper()
+      sea.run(8)
+      if (lookFrom) { sea.camera.position.copy(sea.at()).add(lookFrom); sea.run(0.5) }
+      sea.camera.updateMatrixWorld()
+      return sea
+    }
+    const px = (sea, seen, v) => { const s = v.clone().project(seen); return [(s.x + 1) / 2 * 1200, (1 - s.y) / 2 * 800] }
+    for (const level of [0, 2]) {
+      // The view the dive starts with: from the side, level with the submarine.
+      for (const [dx, dy] of [[150, 0], [-150, 0], [150, 80], [300, -60], [0, 150], [0, -150], [0, 0]]) {
+        const sea = start(level), from = sea.at(), seen = sea.camera.clone(), [cx, cy] = px(sea, seen, from)
+        assert.ok(Math.abs(cx - 600) < 2 && Math.abs(cy - 400) < 2) // the submarine is in the middle of the picture
+        assert.equal(sea.goTo(cx + dx, cy + dy, 1200, 800), true)
+        sea.run(20)
+        const to = sea.at(), [ex] = px(sea, seen, to)
+        // It used to travel 37 to 56 units, to the edge of the sea. Now it stops under the finger.
+        assert.ok(flatGap(from, to) < 12, `level ${level}, tap ${dx},${dy}: travelled ${flatGap(from, to).toFixed(1)}`)
+        assert.ok(Math.abs(ex - (cx + dx)) < 25, `level ${level}, tap ${dx},${dy}: stopped ${Math.round(ex - cx)} px to the side`)
+        assert.ok(Math.abs(to.y - from.y) < 1e-6) // and it keeps its depth
+        if (!dx) assert.ok(flatGap(from, to) < 1.5, `level ${level}, tap ${dx},${dy}`) // straight above, below or on the submarine: it stays
+        sea.dispose()
+      }
+      // Looking down on the submarine, a tap on a spot of water at its depth sends it to that very spot.
+      for (const [x, z] of [[6, -8], [-9, -3], [4, 7]]) {
+        const sea = start(level === 0 ? 1 : level, { x: 6, y: 8, z: 10 }), from = sea.at(), spot = from.clone().add({ x, y: 0, z })
+        assert.equal(sea.tap(spot), true)
+        sea.run(20)
+        assert.ok(flatGap(sea.at(), spot) < 0.6, `level ${level}, spot ${x},${z}: ended ${flatGap(sea.at(), spot).toFixed(1)} away`)
+        sea.dispose()
+      }
+    }
+    // A tap on the beam of a gem steers to that gem, whatever the depth of the tapped bit of beam.
+    {
+      const sea = start(0), gem = sea.gems()[0].position, from = sea.at(), to = gem.clone().setY(from.y), away = from.clone().sub(to).setY(0).normalize()
+      sea.camera.position.copy(from).addScaledVector(away, 14).add({ x: 0, y: -0.7, z: 0 })
+      sea.run(0.5)
+      assert.equal(sea.tap(gem.clone().setY(from.y - 3)), true)
+      sea.run(30)
+      assert.ok(flatGap(sea.at(), gem) < 0.6, `ended ${flatGap(sea.at(), gem).toFixed(1)} from the gem`)
+      sea.dispose()
+    }
+  } finally { stage.close() }
+})
+
+test('under the sea, F and R change depth, and leave the shortcuts of the browser alone', async () => {
+  const stage = await seaStage()
+  try {
+    const sea = stage.open(stage.solarPlanets().find((p) => p.id === 'sol:Earth'))
+    const press = (code, extra = {}) => { const e = { type: 'keydown', code, repeat: false, prevented: false, preventDefault() { e.prevented = true }, ...extra }; stage.heard.keydown(e); return e.prevented }
+    assert.equal(press('KeyF'), true)
+    assert.equal(sea.level(), 1)
+    // Ctrl+R and Cmd+R reload the page, Ctrl+F and Cmd+F search it. They used to move the submarine instead.
+    for (const extra of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) for (const code of ['KeyF', 'KeyR', 'PageDown', 'PageUp']) {
+      assert.equal(press(code, extra), false, `${code} ${Object.keys(extra)}`)
+      assert.equal(sea.level(), 1, `${code} ${Object.keys(extra)}`)
+    }
+    assert.equal(press('KeyR'), true)
+    assert.equal(sea.level(), 0)
+    assert.equal(press('PageDown'), true)
+    assert.equal(sea.level(), 1)
+    sea.dispose()
+  } finally { stage.close() }
+})
+
+test('a panel drawn anew keeps the keyboard focus on a button that can be pressed', async () => {
+  const { refocus } = await import('../src/game/panel.js')
+  const b = (textContent, disabled = false) => ({ textContent, disabled })
+  const top = [b('Go deeper'), b('Go up', true), b('Scan')], bottom = [b('Go deeper', true), b('Go up'), b('Scan')]
+  assert.equal(refocus(top, 'Go deeper'), top[0])
+  assert.equal(refocus(top, 'Scan'), top[2])
+  // The press that reached the bottom switched "Go deeper" off. The focus used to fall to the page.
+  assert.equal(refocus(bottom, 'Go deeper'), bottom[1])
+  assert.equal(refocus(top, 'Go up'), top[0])
+  // A guess was chosen, and the guess buttons are gone.
+  assert.equal(refocus(top, 'Harder'), top[0])
+  assert.equal(refocus(bottom, 'Harder'), bottom[1])
+  assert.equal(refocus(top, null), null) // the player was not in the panel: nothing takes the focus
+  assert.equal(refocus([b('Go deeper', true)], 'Go deeper'), null)
+})
+
+test('a look for Nova that no creature here wears can still be taken away', async () => {
+  const { strayLook } = await import('../src/game/panel.js')
+  const g = randomGenome(), other = cycleBase(g, 0)
+  // The look was chosen on the stand, and that creature was never set free.
+  assert.equal(strayLook({ genome: g }, []), true)
+  assert.equal(strayLook({ genome: g }, [{ id: 'c1', genome: other }]), true)
+  // A creature living here has its own button for it.
+  assert.equal(strayLook({ genome: g }, [{ id: 'c1', genome: other }, { id: 'c2', genome: g }]), false)
+  assert.equal(strayLook(null, [{ id: 'c1', genome: g }]), false)
+  // The page offers the button for it, and the universe takes the look away for every screen.
+  const page = await readFile(new URL('../src/game/main.js', import.meta.url), 'utf8')
+  assert.match(page, /strayLook\(state\.look, w\.creatures\) \? button\('Take this look away', '[a-z]*', \(\) => link\.send\(\{ t: 'look', genome: null \}\)\)/)
+  const u = new Universe()
+  u.handle({ t: 'look', genome: g })
+  assert.deepEqual(u.handle({ t: 'look', genome: null }), [{ t: 'look', look: null }])
+})
+
+test('Nova never talks over an open question without showing it again', async () => {
+  // Any line written straight into Nova's speech bubble hides a question shown there, so its buttons
+  // would stand alone. Each such place must show the question again, next to its answers.
+  const page = await readFile(new URL('../src/game/main.js', import.meta.url), 'utf8'), lines = page.split('\n')
+  const writes = lines.map((l, i) => [l, i]).filter(([l]) => /\$\('say'\)\.textContent = /.test(l))
+  assert.ok(writes.length >= 2)
+  for (const [line, i] of writes) {
+    if (/^function showNova/.test(lines.slice(0, i).findLast((l) => /^function /.test(l)) ?? '')) continue // always followed by showQuiz
+    assert.match(lines[i + 1], /showQuiz\(quiz\)/, `line ${i + 1}: ${line.trim()}`)
+  }
+  for (const [i, l] of lines.entries()) if (/showNova\(/.test(l) && !/^function/.test(l)) assert.match(lines.slice(i + 1, i + 3).join('\n'), /showQuiz\(/, `line ${i + 1}`)
+})
+
+test('the pages describe themselves in plain page words only', async () => {
+  for (const name of ['index.html', 'companion.html']) {
+    const page = await readFile(new URL(`../${name}`, import.meta.url), 'utf8'), names = [...page.matchAll(/<meta name="([^"]*)"/g)].map((m) => m[1])
+    assert.deepEqual(names, ['description', 'viewport', 'theme-color'], name) // no tag made for one maker's tools
+    assert.match(page, /<meta name="description" content="[^"]{40,}">/, name)
+  }
 })

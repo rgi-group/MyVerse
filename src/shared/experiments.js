@@ -1,9 +1,11 @@
+import { ocean, seaPress } from './worlds.js'
+
 // Nova is a scientist: ask a question, make a guess, then test it. Every experiment here is
 // answered from the world's own numbers, so the result is as real as the world's data.
 const round = (v) => (v >= 100 ? Math.round(v).toLocaleString('en') : String(Number(v.toPrecision(2))))
 const three = (v, low, high) => (v < low ? 0 : v <= high ? 1 : 2)
 
-export const EXPERIMENTS = ['jump', 'heat', 'size', 'year']
+export const EXPERIMENTS = ['jump', 'heat', 'size', 'year', 'dive']
 
 // planet: { gravity, temp (kelvin), radius, period (days), moonOf?, guessed? }
 export function experimentsFor(planet) {
@@ -42,5 +44,26 @@ export function experimentsFor(planet) {
     result: planet.period < 700 ? `One trip around its star takes ${round(planet.period)} days. Earth takes 365.` : `One trip around its star takes ${round(planet.period / 365.25)} Earth years.`,
     guess: guessed('period'),
   })
+  // Only on a world with a sea. The submarine does this one, at the bottom of its dive.
+  const sea = ocean(planet)
+  if (sea) {
+    // The gauge at the bottom of this dive, next to the sea on Earth at the same depth. It follows from gravity,
+    // from how heavy the liquid is, and from what lies on top of the sea.
+    const here = seaPress(sea, sea.deep), home = 1 + 0.1 * sea.deep, answer = three(here / home, 0.8, 1.25)
+    // Under a lid of ice the pull of gravity alone does not tell which sea presses harder.
+    const metre = three(sea.per / 0.1, 0.8, 1.25), lid = sea.kind === 'ice'
+    const why = lid
+      ? `${['Weaker gravity means each metre adds less squeeze.', 'Gravity here is close to home, so each metre adds about the same.', 'Stronger gravity means each metre adds more squeeze.'][metre]} ${
+        answer > metre ? `But the ${planet.id === 'sol:Europa' ? 'thick ' : ''}ice on top presses hard as well.` : 'The ice on top presses too.'}`
+      : ['Weaker gravity means a gentler squeeze.', 'Gravity here is close to home, so the squeeze is too.', 'Stronger gravity means a harder squeeze.'][answer]
+    list.push({
+      id: 'dive', q: 'Does this sea press harder than the sea at home?', test: 'Dive to the bottom',
+      options: ['More gently', 'About the same', 'Harder'], answer,
+      result: planet.id === 'sol:Earth' ? 'This is the sea at home! Every 10 metres down adds as much squeeze as all the air above you.'
+        : `At the bottom of this dive the sea presses ${sea.about ? 'about ' : ''}${round(here)} times as hard as the air at home. The sea on Earth presses ${round(home)} times as hard at that depth. ${why}${
+          sea.kind === 'methane' ? ' Methane is lighter than water, and that helps too.' : sea.real ? '' : planet.real ? ' The sea here is imagined.' : ''}`,
+      guess: guessed('mass', 'size'),
+    })
+  }
   return list
 }

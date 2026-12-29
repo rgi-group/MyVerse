@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { environment } from '../shared/worlds.js'
+import { environment, ocean, SUNK } from '../shared/worlds.js'
 import { rng, clamp } from '../shared/rng.js'
 import { LIMITS, GEMS } from '../shared/universe.js'
 import { creatureMesh, animateCreature, isSharedGeometry } from './creature.js'
@@ -182,12 +182,14 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
   const jump = () => { if (landing < 1 || lift > 0 || rise > 0) return false; rise = 5.6; return true }
 
   // Glow gems: six on every world, each under a beam of light so it can be seen from far away.
-  const gems = []
+  // Where there is a sea to dive in, two of them lie under it, and the submarine fetches those.
+  const gems = [], deep = ocean(planet)
   {
     const r = rng(`gems:${planet.id}`), body = new THREE.OctahedronGeometry(0.6), beam = new THREE.CylinderGeometry(0.16, 0.16, 80, 6, 1, true)
     const glow = new THREE.MeshStandardMaterial({ color: '#ffe14d', emissive: '#ffb300', emissiveIntensity: 1.6, roughness: 0.2, flatShading: true, fog: false })
     const light = new THREE.MeshBasicMaterial({ color: '#ffe89a', transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide })
     for (let i = 0; i < GEMS; i++) {
+      if (deep && SUNK.includes(i)) { gems.push({ sunk: true, taken: false }); continue }
       let x = 0, z = 0
       for (let tries = 0; tries < 30; tries++) {
         const a = (i + r()) / GEMS * 6.2832, d = cloudy ? 14 : 45 + r() * (60 + i * 35)
@@ -248,6 +250,7 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
 
   return {
     scene, camera, controls, env,
+    sea: deep, // the sea the submarine can dive in here, or null
     sync(world) {
       gems.forEach((g, i) => { g.taken = !!world.gems?.includes(i) })
       const keep = new Set(world.blocks.map((b) => key(b) + b.kind))
@@ -318,11 +321,11 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
         .filter(([f]) => !seen.has(f.name) && seen.add(f.name)).slice(0, 4).map(([f]) => ({ ...f, pos: new THREE.Vector3(f.x, f.y, f.z) }))
       const out = marks.map(({ name, fact, real, shape }) => ({ name, fact, real, shape }))
       // The scanner also points the way to the nearest gem that is still hidden.
-      const gem = gems.filter((g) => !g.taken && g.asked == null).map((g) => [g, Math.hypot(g.group.position.x - p.x, g.group.position.z - p.z)]).sort((a, b) => a[1] - b[1])[0]
+      const gem = gems.filter((g) => !g.sunk && !g.taken && g.asked == null).map((g) => [g, Math.hypot(g.group.position.x - p.x, g.group.position.z - p.z)]).sort((a, b) => a[1] - b[1])[0]
       if (gem) {
         marks.push({ name: 'Glow gem', pos: gem[0].group.position, lift: 1.2 })
         out.push({ name: 'Glow gem', fact: `The nearest one is about ${Math.max(1, Math.round(gem[1] / 0.7))} steps away. Look for its beam of light.`, real: false, shape: 'gem' })
-      }
+      } else if (gems.some((g) => g.sunk && !g.taken)) out.push({ name: 'Glow gem', fact: `The ones still hidden are under the ${deep.kind === 'ice' ? 'ice' : 'sea'}. Dive to find them.`, real: false, shape: 'gem' })
       return out
     },
     update(dt, time) {
@@ -370,6 +373,7 @@ export function createSurface(canvas, planet, sunColour, siblings = [], hooks = 
       }
       p.y = ground(p.x, p.z) + lift
       for (const [i, g] of gems.entries()) {
+        if (g.sunk) continue
         const near = landing === 1 && Math.hypot(g.group.position.x - p.x, g.group.position.z - p.z) < 2.4
         // Asks once, and asks again later if the answer never came.
         if (near && !g.taken && g.asked == null) { g.asked = time; hooks.onGem?.(i) }

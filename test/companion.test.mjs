@@ -250,3 +250,21 @@ test('the settings close at once with "Lock now" and when the connection is lost
   assert.equal(nodes.choose.hidden, true)
   assert.equal(nodes['calm-off'].hidden, false) // the robot can still be asked to stop
 })
+
+test('the grown-up area lists the printed pieces for the creature the child chose', async () => {
+  const { nodes, hear, state, sent } = await companion()
+  assert.match(nodes['look-words'].textContent, /No creature is chosen yet/)
+  assert.equal(nodes['look-steps'].textContent, '')
+  const smooth = 'CAACAACAAAAACAATTTAAACAA', fluffy = 'CAACAACAATTTCAAAAATTTCAA' // little fur, big fins, small eyes; and the reverse
+  hear({ t: 'look', look: { genome: smooth } })
+  assert.match(nodes['look-words'].textContent, /Switch Nova off/)
+  assert.equal(nodes['look-steps'].textContent, 'Click on the long ears. Click on the long tail. Click on the cone snout.')
+  // It also comes with the whole state, say after the page is opened again.
+  hear(state({ look: { genome: fluffy } }))
+  assert.equal(nodes['look-steps'].textContent, 'Click on the round ears. Click on the short tail. Leave the snout off.')
+  hear({ t: 'look', look: null })
+  assert.equal(nodes['look-steps'].textContent, '')
+  hear(state({ look: { genome: 'not a genome' } }))
+  assert.equal(nodes['look-steps'].textContent, '')
+  assert.deepEqual(sent, []) // showing the list asks nothing of the robot
+})

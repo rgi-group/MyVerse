@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Nova companion</title>
-<meta name="claude:search" content="Companion screen for the MyVerse space game. Shows Nova the orange robot's face, what it has learned about the player, the current mission and quiz questions, and has a settings area for grown-ups.">
+<meta name="description" content="Companion screen for the MyVerse space game. Shows Nova the orange robot's face, what it has learned about the player, the current mission and quiz questions, and has a settings area for grown-ups.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ffc933">
 <link rel="stylesheet" href="/src/style.css">
@@ -75,6 +75,10 @@
     <p class="small" id="roam-on-note" role="status"></p>
     <p class="small">Each time it starts, Nova stays still until someone presses the small go button on its back. Switching off and on does not replace that press. If the go button is broken, Nova stays still until it is mended. The power button also cuts off the base station inside Nova. If you can, shut that down first with <code>sudo poweroff</code>.</p>
     <label>Nova gets sleepy after<select id="playMinutes"><option value="0">No limit</option><option value="20">20 minutes a day</option><option value="30">30 minutes a day</option><option value="45">45 minutes a day</option><option value="60">1 hour a day</option></select></label>
+    <h3>Nova's look</h3>
+    <p id="look-words"></p>
+    <ol id="look-steps"></ol>
+    <p class="small">The pieces pull off and click on by hand. Nova does not move for this. Keep small pieces away from children under 3.</p>
     <p class="small" id="where"></p>
     <button id="reset">Start over</button>
     <p class="small">The settings lock by themselves after 5 minutes.</p>

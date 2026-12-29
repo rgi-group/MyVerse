@@ -8,10 +8,12 @@ import { play, mood, setSound } from './sound.js'
 import { logbook } from '../shared/log.js'
 import { createSurface, createLab } from './surface.js'
 import { createCell, CELL_PARTS } from './cell.js'
+import { createSea } from './sea.js'
+import { refocus, strayLook } from './panel.js'
 import { experimentsFor } from '../shared/experiments.js'
 import { starTemp, starKind, tempColour } from './colour.js'
-import { solarPlanets, exoPlanets, imaginedPlanets, TYPE_LABEL } from '../shared/worlds.js'
-import { GENES, INGREDIENTS, traits, fitness, evolve, breed, cycleBase, seedGenome, randomGenome } from '../shared/genome.js'
+import { solarPlanets, exoPlanets, imaginedPlanets, TYPE_LABEL, seaZone, seaPress } from '../shared/worlds.js'
+import { GENES, INGREDIENTS, SWAP_PIECES, buildCard, traits, fitness, evolve, breed, cycleBase, seedGenome, randomGenome } from '../shared/genome.js'
 import { nameChoices } from '../shared/names.js'
 import { connect } from '../shared/link.js'
 import { keep, settled, restarted, lost, dropped, leave } from './kept.js'
@@ -33,12 +35,14 @@ const facts = (rows) => el('dl', {}, rows.filter((r) => r[1]).flatMap(([k, v]) =
 const fmt = (v) => (v >= 1000 ? Math.round(v).toLocaleString('en') : Number(v.toPrecision(3)).toLocaleString('en'))
 
 const canvas = $('sky')
-const state = { names: {}, worlds: {}, settings: { voice: true }, body: false }
+const state = { names: {}, worlds: {}, settings: { voice: true }, body: false, look: null }
 const same = (a, b) => a === b || (!!a && !!b && (a.id ?? a.name) !== undefined && (a.id ?? a.name) === (b.id ?? b.name)) // the same place, even as a fresh object
 let waiting = null // a flight or landing asked for before the adventure is known; it starts when it is
-let galaxy, view = 'loading', active = null, system = null, surface = null, lab = null, cell = null
+let galaxy, view = 'loading', active = null, system = null, surface = null, lab = null, cell = null, sea = null
 // tests: the experiments of this landing. riding: the ship is a rover just now.
 let tests = null, riding = false, rode = false, part = null
+// seaTest: the experiment the submarine does on this landing. shown: what the depth read-out says now.
+let seaTest = null, shown = {}
 let here = null, chosen = null, planet = null, planets = []
 let tool = 'look', piece = 'red', draft = null, soup = new Set(), brood = null, parents = null, release = null, quiz = null
 let touched = false, busy = false, found = [], jumped = false, snap = null
@@ -63,6 +67,7 @@ function freed(w) {
   if (!(view === 'lab' && release && draft?.genome === release.genome && w.creatures.some((c) => c.genome === release.genome && !release.before.has(c.id)))) return false
   keep(planet.id, draft, release.before, release.run)
   draft = release = null
+  tool = 'look' // back outside to meet the new creature, not to the building pieces
   setView('surface')
   return true
 }
@@ -70,13 +75,14 @@ const world = () => state.worlds[planet?.id] ?? { creatures: [], blocks: [] }
 // Without a base station this can be called at once, so all it needs stands above it.
 const link = connect((m) => {
   if (m.t === 'state') {
-    Object.assign(state, { names: m.names, worlds: m.worlds, settings: m.settings, nova: m.nova, run: m.run ?? m.resets })
+    Object.assign(state, { names: m.names, worlds: m.worlds, settings: m.settings, nova: m.nova, run: m.run ?? m.resets, look: m.look ?? null })
     if (waiting && state.run !== undefined) { const go = waiting; waiting = null; go() }
     const aside = restarted(state.run)
     setSound(m.settings.sound !== false)
     showNova(m.nova, m.quiz ? `Do you remember? ${m.quiz.q}` : m.nova.facts ? `Welcome back, ${m.settings.nickname}! What shall we find out today?` : 'Hello! I am Nova, your robot scientist. Tap a star and let us find things out!')
     showQuiz(m.quiz)
     surface?.sync(world())
+    sea?.sync(world())
     // A creature the lab had offered again stays with its own adventure, so the lab closes.
     if (aside) { draft = release = null; setView('surface') } else freed(world())
     if (parents) parents = []
@@ -109,7 +115,16 @@ const link = connect((m) => {
     else if (m.world.creatures.length > was.creatures.length) play('life')
     else if (m.world.blocks.length !== was.blocks.length) play(m.world.blocks.length > was.blocks.length ? 'build' : 'remove')
     surface?.sync(m.world)
-    if (!freed(m.world) && view === 'surface') drawTools()
+    sea?.sync(m.world)
+    if (!freed(m.world)) { if (view === 'surface') drawTools(); else if (view === 'sea') drawSea() }
+  } else if (m.t === 'look') {
+    // The printed Nova's pieces. Told by the screen only: the robot's body does nothing for this.
+    state.look = m.look
+    if (m.look) {
+      $('say').textContent = 'I will look like your creature! Ask a grown-up to swap my pieces.'
+      showQuiz(quiz) // the question moves next to its answers
+    }
+    if (view === 'lab') drawLab()
   } else if (m.t === 'settings') {
     state.settings = m.settings
     setSound(m.settings.sound !== false)
@@ -138,7 +153,7 @@ for (const kind of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventL
 const starName = (s) => state.names[s.id] ?? s.name
 
 // Each place hums its own notes: the galaxy, each star, each world and the lab.
-const moodSeed = () => (view === 'loading' ? null : view === 'galaxy' ? 0 : [...(view === 'system' ? here.id : view === 'lab' ? 'lab' : view === 'cell' ? 'cell' : planet.id)].reduce((n, c) => n + c.charCodeAt(0), 0))
+const moodSeed = () => (view === 'loading' ? null : view === 'galaxy' ? 0 : [...(view === 'system' ? here.id : view === 'lab' ? 'lab' : view === 'cell' ? 'cell' : view === 'sea' ? `sea:${planet.id}` : planet.id)].reduce((n, c) => n + c.charCodeAt(0), 0))
 function setView(next) {
   waiting = null // going somewhere else drops a flight or landing that was still waiting
   view = next
@@ -146,9 +161,11 @@ function setView(next) {
   galaxy.controls.enabled = next === 'galaxy'
   if (system) system.controls.enabled = next === 'system'
   if (surface) surface.controls.enabled = next === 'surface'
-  active = { galaxy, system, surface, lab, cell }[next]
+  if (sea) sea.controls.enabled = next === 'sea'
+  active = { galaxy, system, surface, lab, cell, sea }[next]
   if (next === 'galaxy') { system?.dispose(); system = null; planets = [] }
-  if (next !== 'surface' && next !== 'lab' && next !== 'cell') { surface?.dispose(); surface = null }
+  if (next !== 'surface' && next !== 'lab' && next !== 'cell' && next !== 'sea') { surface?.dispose(); surface = null }
+  if (next !== 'sea') { sea?.dispose(); sea = null }
   if (next !== 'lab') { lab?.dispose(); lab = null }
   if (next !== 'cell') { cell?.dispose(); cell = null }
   canvas.style.touchAction = 'none' // three.js sets this back to auto when old controls are disposed
@@ -162,7 +179,7 @@ function setView(next) {
   if (touched) mood(moodSeed())
 }
 function refresh() {
-  const back = { system: 'Galaxy', surface: 'Orbit', lab: 'Outside', cell: 'Life Lab' }[view]
+  const back = { system: 'Galaxy', surface: 'Orbit', lab: 'Outside', cell: 'Life Lab', sea: 'Surface' }[view]
   $('back').hidden = !back
   $('back').textContent = back ?? ''
   $('goto').hidden = view !== 'galaxy'
@@ -186,6 +203,10 @@ function refresh() {
   } else if (view === 'cell') {
     title('Inside a cell', null, 'Your ship has shrunk very, very small')
     drawCell()
+  } else if (view === 'sea') {
+    title(surface.sea.kind === 'ice' ? 'Under the ice' : 'Under the sea', surface.sea.real, surface.sea.label)
+    shown = {}
+    drawSea()
   }
 }
 const distanceText = (s) => {
@@ -276,7 +297,10 @@ function land() {
     tool = 'look'
     found = []
     jumped = false
-    tests = { list: experimentsFor(p), at: 0, guess: null, shown: false }
+    // The dive experiment is done by the submarine, so it is not in the list for the land.
+    const all = experimentsFor(p), under = all.find((e) => e.id === 'dive')
+    tests = { list: all.filter((e) => e !== under), at: 0, guess: null, shown: false }
+    seaTest = under ? { e: under, guess: null, shown: false } : null
     riding = rode = false
     surface = createSurface(canvas, planet, tempColour(starTemp(here.ci)), planets, { onGem: (i) => link.send({ t: 'collect', world: planet.id, i }), onJump: noteJump, onDrive: () => { if (!rode) { rode = true; link.send({ t: 'event', kind: 'ride' }) } } })
     surface.sync(world())
@@ -287,7 +311,7 @@ function land() {
   })
 }
 $('back').onclick = () => {
-  if (view === 'cell') { lab = createLab(canvas); lab.show(draft.genome); setView('lab'); freed(world()) } else if (view === 'lab') { leave(planet.id, draft, release); draft = release = null; setView('surface') } else if (view === 'surface') through('#0d0a14', () => { chosen = planet; system.focus(orbitOf(planet)); setView('system') }); else if (!busy) { chosen = here; setView('galaxy') }
+  if (view === 'sea') rise(); else if (view === 'cell') { lab = createLab(canvas); lab.show(draft.genome); setView('lab'); freed(world()) } else if (view === 'lab') { leave(planet.id, draft, release); draft = release = null; setView('surface') } else if (view === 'surface') through('#0d0a14', () => { chosen = planet; system.focus(orbitOf(planet)); setView('system') }); else if (!busy) { chosen = here; setView('galaxy') }
 }
 
 // ---- Cards ------------------------------------------------------------------------------
@@ -327,7 +351,7 @@ function drawTools() {
   const w = world(), set = (t) => () => { tool = t; surface.hover(null); if (t === 'build' || t === 'remove') { surface.goHome(); if (riding) ride() } drawTools() }
   $('tools').hidden = false
   $('tools').replaceChildren(
-    el('div', { className: 'row' }, button('Look', '', set('look'), { 'aria-pressed': String(tool === 'look') }), button('Build', '', set('build'), { 'aria-pressed': String(tool === 'build' || tool === 'remove') }), button('Life Lab', 'teal', openLab), button('Experiment', 'yellow', set('test'), { 'aria-pressed': String(tool === 'test') }), tool === 'look' && button('Scan', 'yellow', scan), tool === 'look' && surface.canRide && button(riding ? 'Back to ship' : 'Rover', 'white', ride), tool === 'look' && button('Jump', 'white', () => { if (surface.jump()) noteJump() }), tool === 'look' && button('Photo', 'white', () => { snap = planetName(planet) })),
+    el('div', { className: 'row' }, button('Look', '', set('look'), { 'aria-pressed': String(tool === 'look') }), button('Build', '', set('build'), { 'aria-pressed': String(tool === 'build' || tool === 'remove') }), button('Life Lab', 'teal', openLab), button('Experiment', 'yellow', set('test'), { 'aria-pressed': String(tool === 'test') }), tool === 'look' && button('Scan', 'yellow', scan), tool === 'look' && surface.canRide && button(riding ? 'Back to ship' : 'Rover', 'white', ride), tool === 'look' && surface.sea && button('Dive', 'teal', dive), tool === 'look' && button('Jump', 'white', () => { if (surface.jump()) noteJump() }), tool === 'look' && button('Photo', 'white', () => { snap = planetName(planet) })),
     tool === 'test' ? testPanel() : tool === 'look'
       ? el('p', { textContent: `${w.creatures.length} creature${w.creatures.length === 1 ? '' : 's'} and ${w.blocks.length} building piece${w.blocks.length === 1 ? '' : 's'} here. Glow gems found: ${w.gems?.length ?? 0} of ${GEMS}. Gravity is ${planet.guessed?.some((g) => g === 'mass' || g === 'size') ? 'about ' : ''}${fmt(planet.gravity)} \u00d7 Earth\u2019s.${surface.env.dome ? ' This world is too harsh for life outside, so creatures live in invisible domes.' : ''} Tap the ground to walk.` })
       : el('div', { className: 'pieces' },
@@ -368,6 +392,86 @@ function ride() {
   play('fly')
   announce(riding ? 'Rover' : 'Ship', riding ? 'Your ship changed shape' : 'Your ship is back on its feet')
   drawTools()
+}
+
+// The ship changes shape into a submarine and goes under the sea, or under the ice.
+const seaColour = () => `#${(surface.sea.kind === 'ice' ? new THREE.Color('#2f6f9c') : worldLook(planet, planetPalette(planet)).water).getHexString()}`
+function dive() {
+  if (view !== 'surface' || !surface.sea) return
+  through(seaColour(), () => {
+    if (view !== 'surface') return // the player went somewhere else meanwhile
+    riding = surface.ride(false)
+    sea = createSea(canvas, planet, surface.sea, worldLook(planet, planetPalette(planet)), { onGem: (i) => link.send({ t: 'collect', world: planet.id, i }) })
+    sea.sync(world())
+    found = []
+    setView('sea')
+    announce('Submarine', 'Your ship changed shape')
+    play('fly')
+  })
+}
+function rise() {
+  through(seaColour(), () => {
+    if (view !== 'sea') return
+    found = []
+    setView('surface')
+    announce('Ship', 'Back on dry land')
+    play('land')
+  })
+}
+const depthLine = (m) => `Depth: ${fmt(m)} metres`
+const pressLine = (m) => ` The ${surface.sea.liquid} presses ${surface.sea.about ? 'about ' : ''}${fmt(seaPress(surface.sea, m))} times as hard as the air at home.`
+function drawSea() {
+  const o = surface.sea, m = Math.round(sea.depth()), z = seaZone(o, m), t = seaTest, level = sea.level()
+  const held = $('tools').contains(document.activeElement) ? document.activeElement.textContent : null, scroll = $('tools').scrollTop
+  const bar = el('div', { className: 'bar' }, el('i'))
+  bar.firstChild.style.width = `${m / o.deep * 100}%`
+  shown = { m, zone: z, level, depth: el('b', { textContent: depthLine(m) }), press: document.createTextNode(pressLine(m)), bar: bar.firstChild }
+  $('tools').hidden = false
+  fill($('tools'),
+    el('div', { className: 'row' },
+      button('Go deeper', 'teal', () => { if (sea.deeper()) play('tap') }, { disabled: level >= sea.levels - 1 }), button('Go up', 'white', () => { if (sea.higher()) play('tap') }, { disabled: level <= 0 }),
+      button('Scan', 'yellow', scanSea), button('Photo', 'white', () => { snap = `${planetName(planet)} sea` }), button('Back to the top', 'red', rise)),
+    el('p', {}, shown.depth), bar,
+    el('p', {}, badge(true), ` ${z.name}. ${z.fact}`),
+    !t ? null : t.guess == null ? el('div', {}, el('h3', { textContent: t.e.q }), el('p', { textContent: 'First, make your guess.' }), el('div', { className: 'row' }, t.e.options.map((x, i) => button(x, '', () => { t.guess = i; drawSea() }))))
+      : !t.shown ? el('p', { textContent: `Your guess: ${t.e.options[t.guess]}. Go to the bottom to test it!` })
+        : el('div', {}, el('h3', { textContent: t.guess === t.e.answer ? 'Your guess was right!' : `It is: ${t.e.options[t.e.answer]}` }), el('p', {}, badge(planet.real), ` ${t.e.result}${!planet.real ? ' This world is imagined, and so are its numbers.' : t.e.guess ? ' Nobody has been here to measure, so this number is a careful guess by scientists.' : ''}`)),
+    found.length ? el('div', { className: 'finds' }, found.map((f) => el('p', {}, badge(f.real), ` ${f.name}. ${f.fact}`))) : null,
+    el('p', { className: 'small' }, badge(o.real), shown.press),
+    el('p', { className: 'small' }, badge(false), ` ${o.note}`),
+    el('p', { className: 'small', textContent: `Glow gems found: ${world().gems?.length ?? 0} of ${GEMS}. Tap the water to steer. Keys: arrows steer, F goes deeper, R goes up.` }),
+  )
+  $('tools').scrollTop = scroll
+  // The buttons were made anew, so a keyboard player keeps their place.
+  // When their button is gone, or can no longer be pressed, the first one that can takes over.
+  refocus([...$('tools').querySelectorAll('button')], held)?.focus()
+}
+// Every frame under water: the depth read-out, the name of each new layer, and the test at the bottom.
+function tickSea() {
+  const o = surface.sea, m = Math.round(sea.depth()), z = seaZone(o, m), t = seaTest
+  if (t && t.guess != null && !t.shown && sea.atBottom()) {
+    t.shown = true
+    play('scan')
+    link.send({ t: 'experiment', id: t.e.id, right: t.guess === t.e.answer })
+    shown.zone = null
+  }
+  if (z !== shown.zone || sea.level() !== shown.level) {
+    if (shown.zone && z !== shown.zone) { announce(z.name, `${fmt(m)} metres down`); play('tap') }
+    drawSea()
+  } else if (m !== shown.m) {
+    shown.m = m
+    shown.depth.textContent = depthLine(m)
+    shown.press.nodeValue = pressLine(m)
+    shown.bar.style.width = `${m / o.deep * 100}%`
+  }
+}
+function scanSea() {
+  const seen = sea.scan()
+  if (!seen) return
+  play('scan')
+  found = seen.length ? seen : [{ real: true, name: 'Nothing close by', fact: 'Steer further, or change depth, and scan again.' }]
+  link.send({ t: 'scan', world: planet.id, kinds: seen.map((f) => f.shape) })
+  drawSea()
 }
 
 // Nova hears about the first jump of each landing.
@@ -422,13 +526,18 @@ function drawLab() {
     const ready = soup.size === 3 && INGREDIENTS.every((i) => soup.has(i.key) === i.needed)
     const wrong = INGREDIENTS.find((i) => soup.has(i.key) && !i.needed)
     const last = INGREDIENTS.find((i) => i.key === [...soup].at(-1))
-    $('tools').replaceChildren(
+    fill($('tools'),
       el('h2', { textContent: 'What does life need?' }),
       el('p', { textContent: 'Choose three things for your pond.' }),
       el('div', { className: 'row' }, INGREDIENTS.map((i) => button(i.label, '', () => { soup.has(i.key) ? soup.delete(i.key) : soup.add(i.key); drawLab() }, { 'aria-pressed': String(soup.has(i.key)) }))),
       ...(last ? [el('p', { textContent: last.why })] : []),
       button(ready ? 'Start life!' : soup.size >= 3 && wrong ? `Try without ${wrong.label.toLowerCase()}` : 'Start life!', 'red', () => setDraft(seedGenome(`${planet.id}:${Date.now()}`)), { disabled: !ready }),
       ...(w.creatures.length > 1 ? [button('Raise a baby from two creatures', 'teal', () => { parents = []; drawLab() })] : []),
+      ...(w.creatures.length ? [el('h3', { textContent: 'Who shall Nova look like?' }),
+        el('div', { className: 'row' }, w.creatures.map((c) => button(c.name, '', () => { lab.show(c.genome); link.send({ t: 'look', genome: state.look?.genome === c.genome ? null : c.genome }) }, { 'aria-pressed': String(state.look?.genome === c.genome) })))] : []),
+      state.look ? lookCard(state.look.genome, true) : null,
+      // A look taken from a creature that does not live here has no button above to take it away.
+      strayLook(state.look, w.creatures) ? button('Take this look away', 'white', () => link.send({ t: 'look', genome: null })) : null,
       el('p', { className: 'small', textContent: 'How life really began is still a mystery. Scientists are working on it.' }),
     )
   } else {
@@ -445,6 +554,8 @@ function drawLab() {
           release = { genome: draft.genome, before: new Set(world().creatures.map((c) => c.id)), at: Date.now(), run: state.run }
           link.send({ t: 'life', world: planet.id, genome: draft.genome, parents: draft.mixed })
         })),
+      lookCard(draft.genome, state.look?.genome === draft.genome),
+      button(state.look?.genome === draft.genome ? 'This is Nova\u2019s look' : 'Make this Nova\u2019s look', 'white', () => link.send({ t: 'look', genome: state.look?.genome === draft.genome ? null : draft.genome }), { 'aria-pressed': String(state.look?.genome === draft.genome) }),
       el('h3', { textContent: 'Its DNA. Tap a letter to change it.' }),
       ...GENES.map((g, i) => {
         const bar = el('div', { className: 'bar', title: `${g.low} to ${g.high}` }, el('i'))
@@ -460,6 +571,17 @@ function drawLab() {
     )
   }
   $('tools').scrollTop = scroll
+}
+
+// The printed pieces that match a creature. Nova's real body has ears, a tail and a snout that click on.
+// chosen: this creature is Nova's look now.
+function lookCard(genome, chosen) {
+  const card = buildCard(genome)
+  return el('div', { className: 'finds' },
+    el('h3', { textContent: chosen ? 'Nova\u2019s look' : 'If Nova looked like this' }),
+    el('p', { textContent: `${[SWAP_PIECES.ears[card.ears], SWAP_PIECES.tail[card.tail], SWAP_PIECES.snout[card.snout]].join(', ')}.` }),
+    card.why.map((line) => el('p', { className: 'small', textContent: line })),
+    el('p', { className: 'small' }, badge(false), chosen ? ' We made up this rule. A grown-up clicks the pieces on. The list is in the Nova app.' : ' We made up this rule.'))
 }
 
 // The ship shrinks and flies inside one cell of the creature on the stand.
@@ -552,6 +674,7 @@ canvas.addEventListener('pointerup', (e) => {
     const p = surface.target(...box, tool === 'remove')
     if (p) link.send(tool === 'remove' ? { t: 'unbuild', world: planet.id, x: p.x, y: p.y, z: p.z, kind: p.kind } : { t: 'build', world: planet.id, kind: piece, ...p })
   } else if (view === 'surface') surface.walkTo(...box)
+  else if (view === 'sea') sea.goTo(...box)
 })
 canvas.addEventListener('pointermove', (e) => { if (view === 'surface' && tool === 'build' && e.pointerType === 'mouse') surface.hover(surface.target(e.clientX, e.clientY, innerWidth, innerHeight, false)) })
 
@@ -569,6 +692,7 @@ function drawLabels(dt) {
       if (chosen && !chosen.landmark && !labelList.some((l) => l.key === chosen.id)) labelList.push({ key: chosen.id, name: starName(chosen), pos: chosen.pos, go() {} })
     } else if (view === 'system') labelList = system.labels().map((l) => ({ key: l.id, name: planetName(planets.find((p) => p.id === l.id)), pos: l.pos, lift: l.lift, go: () => choosePlanet(planets.find((p) => p.id === l.id)) }))
     else if (view === 'surface') labelList = surface.labels().map((l) => ({ key: l.id, name: l.name, pos: l.pos, lift: l.lift, go() {} }))
+    else if (view === 'sea') labelList = sea.labels().map((l) => ({ key: l.id, name: l.name, pos: l.pos, lift: l.lift, go: () => sea.steer(l.pos) }))
     else if (view === 'cell') labelList = cell.labels().map((l) => ({ key: l.id, name: l.name, pos: l.pos, lift: 0, go: () => { part = l.id; cell.look(l.id); drawCell() } }))
     else labelList = []
     const keep = new Set(labelList.map((l) => l.key))
@@ -633,6 +757,7 @@ async function start() {
     const real = clock.getDelta(), dt = Math.min(real, 0.1)
     time += dt
     active.update(dt, time)
+    if (view === 'sea') tickSea()
     drawLabels(dt)
     renderer.render(active.scene, active.camera)
     if (snap) {

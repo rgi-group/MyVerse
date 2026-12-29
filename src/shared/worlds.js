@@ -1,4 +1,5 @@
 import { rng, clamp } from './rng.js'
+import { makeName } from './names.js'
 
 // NASA/JPL "Approximate Positions of the Planets" elements (J2000, valid 1800-2050).
 // a (AU), e, mean longitude L, longitude of perihelion w, inclination i, node n (deg);
@@ -113,3 +114,88 @@ export function environment(p) {
     water: p.id === 'sol:Earth' ? 0.7 : p.type === 'temperate' ? 0.35 + rand() * 0.6 : p.type === 'ice' ? 0.4 : hostile ? 0.5 : 0.08,
   }
 }
+
+// ---- Seas for the submarine -------------------------------------------------------------
+// On a world with a sea, two of its six glow gems lie under the water, where only the submarine can reach.
+export const SUNK = [4, 5]
+const zone = (from, name, fact) => ({ from, name, fact })
+const find = (shape, at, name, fact, real = false, draw = shape) => ({ shape, at, name, fact, real, draw })
+
+// The sea a world has for the submarine to dive in, or null. Depths are in metres.
+//   kind    'water', 'methane', or 'ice' for a sea under a lid of ice
+//   real    the sea itself is real. For Europa: scientists think so, and nobody has seen it yet
+//   deep    how far down the ship goes
+//   dim     how fast the picture darkens. Drawn gentler than a real sea, so there is something to see
+//   top/per how hard it presses at the top, and how much more for each metre. 1 is the air at home.
+//           about: the numbers are worked out, not measured
+//   floor   false where the real sea floor lies far below the dive
+//   zones   named layers on the way down. Their facts are real knowledge, also on an imagined world
+//   finds   things for the scanner. at: how far down, as a part of deep. shape is one of the kinds
+//           the universe remembers (FINDS), draw is how it looks
+//   note    what is imagined here, said in plain words
+export function ocean(p) {
+  if (!p?.id || !p.type) return null
+  const squeeze = p.gravity / 10 // each 10 metres of water adds one "air" on Earth, and less where gravity is weak
+  if (p.id === 'sol:Earth') return {
+    kind: 'water', real: true, label: 'sea of salt water', liquid: 'water', deep: 1100, dim: 600, top: 1, per: 0.1, floor: true,
+    note: 'Glow gems, and a ship that changes shape, are imagined.',
+    zones: [
+      zone(0, 'Sunlight zone', 'Sunlight reaches down here, so sea plants can grow.'),
+      zone(200, 'Twilight zone', 'Only a faint glow gets this deep. No plants can grow here.'),
+      zone(1000, 'Midnight zone', 'No sunlight ever reaches here. Many animals make their own light.'),
+    ],
+    finds: [
+      find('tree', 0.05, 'Kelp', 'Kelp is a giant seaweed. It needs sunlight, so it grows near the top.', true, 'kelp'),
+      find('cap', 0.5, 'Jellyfish', 'A jellyfish has no bones and no brain. The water holds its soft body up.', true, 'jelly'),
+      find('rock', 1, 'Hot vent', 'Hot water pours from cracks in the deep sea floor. Animals live there without sunlight.', true, 'vent'),
+    ],
+  }
+  if (p.id === 'sol:Europa') return {
+    kind: 'ice', real: true, label: 'ocean under the ice', liquid: 'ice and water', deep: 1000, dim: 150, top: 240, per: squeeze, about: true, floor: false,
+    note: 'Nobody has been under this ice yet. The hole we dived through, and the things we see, are imagined.',
+    zones: [
+      zone(0, 'Under the ice', 'The ice above is many kilometres thick. No sunlight gets through.'),
+      zone(300, 'Dark ocean', 'Scientists think this salty ocean holds about twice as much water as all the seas on Earth.'),
+      zone(800, 'Deeper still', 'The sea floor may be 100 kilometres below us. No sea on Earth is that deep.'),
+    ],
+    finds: [find('crystal', 0, 'Ice spikes', 'Nobody has seen the underside of this ice. These spikes are our guess.', false, 'spike')],
+  }
+  if (p.type === 'titan') return {
+    kind: 'methane', real: true, label: 'sea of liquid methane', liquid: 'methane', deep: 160, dim: 120, top: 1.5, per: squeeze * 0.55, about: true, floor: true,
+    note: 'Nobody has dived here yet. What we see down here is imagined.',
+    zones: [
+      zone(0, 'Methane sea', 'This sea is liquid methane, not water. It is far colder than ice.'),
+      zone(100, 'Near the sea floor', 'A radar on the Cassini spacecraft measured a sea on Titan. It is about 160 metres deep.'),
+    ],
+    finds: [find('rock', 1, 'Ice pebbles', 'Nobody has seen this sea floor. On Titan, water ice is as hard as rock.', false, 'stone')],
+  }
+  const frozen = p.type === 'ice' && !p.id.startsWith('sol:')
+  const env = environment(p)
+  if (!frozen && !(p.type === 'temperate' && !env.dome && env.water > 0.3)) return null
+  const r = rng(`sea:${p.id}`), name = (shape) => makeName(`${p.id}:sea:${shape}`)
+  const deep = 150 + Math.round(r() * 85) * 10, dim = 200 + Math.round(r() * 50) * 10
+  const note = p.real ? 'The planet is real. Its sea is imagined, because no telescope can see it yet.' : 'This world and its sea are imagined.'
+  const press = zone(Math.round(deep * 0.05) * 10, 'Deep water', 'Deeper water presses harder. That is true on every world.')
+  if (frozen) return {
+    kind: 'ice', real: false, label: 'sea under the ice', liquid: 'ice and water', deep, dim: 150, top: 5 + Math.round(r() * 40), per: squeeze, floor: true, note,
+    zones: [zone(0, 'Under the ice', 'Ice keeps sunlight out, so the water under it is dark.'), press],
+    finds: [
+      find('crystal', 0, `${name('crystal')} ice spike`, 'Ice floats on water. So a sea freezes from the top down.', false, 'spike'),
+      find('rock', 1, `${name('rock')} stone`, 'Rocks are made of minerals, on every rocky world.', false, 'stone'),
+    ],
+  }
+  return {
+    kind: 'water', real: false, label: 'sea', liquid: 'water', deep, dim, top: 1, per: squeeze, floor: true, note,
+    zones: [zone(0, 'Bright water', 'Water soaks up sunlight. The deeper you go, the darker it gets.'), press],
+    finds: [
+      find('tree', 0.05, `${name('tree')} sea plant`, 'Plants need light, so sea plants grow near the top.', false, 'kelp'),
+      find('cap', 0.5, `${name('cap')} drifter`, 'Water holds soft bodies up. So sea animals can do without bones.', false, 'jelly'),
+      find('crystal', 1, `${name('crystal')} crystal`, 'Real crystals grow slowly, atom by atom.'),
+    ],
+  }
+}
+// How much of the light at the top is left at this depth: 1 at the top, close to 0 far down.
+export const seaLight = (sea, metres) => Math.exp(-4.6 * Math.max(0, metres) / sea.dim)
+// How hard the sea presses at this depth, counted in Earth's air.
+export const seaPress = (sea, metres) => sea.top + sea.per * Math.max(0, metres)
+export const seaZone = (sea, metres) => sea.zones.findLast((z) => metres >= z.from) ?? sea.zones[0]

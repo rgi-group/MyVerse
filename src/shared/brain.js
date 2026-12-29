@@ -18,7 +18,7 @@ const EVENTS = {
 }
 
 export const MISSIONS = [
-  { id: 'mars', topic: 'planets', tag: 'land:Mars', text: 'Fly home to the Sun and land on Mars' },
+  { id: 'mars', topic: 'planets', tag: 'land:Mars', text: 'Land on Mars, a planet of our Sun' },
   { id: 'red', topic: 'stars', tag: 'redStar', text: 'Find a red star' },
   { id: 'exo', topic: 'planets', tag: 'exoplanet', text: 'Visit a real planet around another star' },
   { id: 'seed', topic: 'life', tag: 'seed', text: 'Start life on a new world' },

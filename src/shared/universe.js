@@ -25,6 +25,7 @@ const dayOf = (now) => { const d = new Date(now); return `${d.getFullYear()}-${d
 
 export const newState = () => ({
   version: 1, brain: newBrain(), names: {}, worlds: {}, nextId: 1,
+  look: null, // the creature whose pieces the printed Nova wears: { genome }, or null for none chosen
   settings: { nickname: 'Explorer', voice: true, sound: true, motion: true, roam: false, playMinutes: 0 },
   changed: {}, // how many times each setting has been set, so a tab can tell when another one did
   play: { day: '', ms: 0, last: 0, told: false },
@@ -35,13 +36,14 @@ export class Universe {
     const fresh = newState()
     this.state = state?.version === 1 ? { ...fresh, ...state, settings: { ...fresh.settings, ...state.settings } } : fresh
     this.state.settings.nickname = cleanNick(this.state.settings.nickname) // the file could have been edited by hand
+    this.state.look = isGenome(this.state.look?.genome) ? { genome: this.state.look.genome } : null
   }
 
   snapshot() {
-    const { names, worlds, settings, brain, changed } = this.state
+    const { names, worlds, settings, brain, changed, look } = this.state
     // resets: how many times someone started over, so a page can tell that it happened.
     // run: which adventure this is. Older saves have no name for it, so there the count is used.
-    return { t: 'state', names, worlds, settings, nova: novaView(brain), quiz: brain.quiz, resets: changed.reset ?? 0, run: this.run }
+    return { t: 'state', names, worlds, settings, nova: novaView(brain), quiz: brain.quiz, resets: changed.reset ?? 0, run: this.run, look }
   }
 
   get run() { return this.state.run ?? this.state.changed.reset ?? 0 }
@@ -102,6 +104,15 @@ export class Universe {
         out.push({ t: 'world', id: msg.world, world: w })
         feel({ kind: parents ? 'breed' : 'seed', name: creature.name })
         break
+      }
+      case 'look': {
+        // Which creature the printed Nova should look like. A grown-up swaps the pieces by hand.
+        // null goes back to no creature chosen.
+        if (msg.genome !== null && !isGenome(msg.genome)) return []
+        if ((this.state.look?.genome ?? null) === msg.genome) return []
+        this.state.look = msg.genome ? { genome: msg.genome } : null
+        // Told on its own, with no word or mood from Nova, so the robot's body does not react to it.
+        return [{ t: 'look', look: this.state.look }]
       }
       case 'build': {
         const { x, y, z, kind } = msg

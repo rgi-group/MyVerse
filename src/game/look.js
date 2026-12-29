@@ -3,6 +3,7 @@ import { quality } from './quality.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { rng } from '../shared/rng.js'
 import { makeName } from '../shared/names.js'
+import { scanFacts } from './finds.js'
 
 // How a world is painted. Our own planets keep colours close to the real ones; every other
 // world gets a bold, imagined palette, because no telescope can see those landscapes yet.
@@ -102,22 +103,17 @@ const SHAPES = {
     part(new THREE.ConeGeometry(0.25, 1.3, 5), c.clone().offsetHSL(-0.04, 0, -0.08), -0.35, 0.55, -0.2, 1, 1, 1, 0.55, 4)],
   rock: (c) => [part(new THREE.IcosahedronGeometry(1, 0), c, 0, 0.3, 0, 1, 0.75, 1)],
 }
-const FACTS = {
-  'sol:Earth': 'Real trees make much of the oxygen we breathe.', 'sol:Mars': 'Mars is red because its dust is rusty iron.',
-  'sol:Venus': 'Venus rock is hot enough to melt lead.', 'sol:Mercury': 'Mercury is covered in craters, like our Moon.',
-  'sol:Moon': 'Astronauts brought Moon rocks home. They are billions of years old.', 'sol:Io': 'Io has more active volcanoes than any other world we know.',
-  'sol:Europa': 'Scientists think a salty ocean hides under the ice of Europa.', 'sol:Titan': 'Titan has rivers and lakes of liquid methane, not water.',
-}
 
 // Scatters the scenery, and remembers what each kind is so the scanner can name it.
 const SQUARE = 80
 export function scatter(planet, look, height, waterLevel) {
   const r = rng(`grow:${planet.id}`), group = new THREE.Group(), finds = [], patches = []
   const stone = look.ground.clone().offsetHSL(0, -0.1, -0.12)
+  const says = scanFacts(planet.id)
   const kinds = [
-    ['rock', 150, stone, look.real ? 'rock' : 'stone', FACTS[planet.id] ?? 'Rocks are made of minerals, on every rocky world.', look.real, 1],
+    ['rock', 150, stone, look.real ? 'rock' : 'stone', says.rock, look.real, 1],
     ['crystal', Math.round(90 * look.crystals), look.crystal, 'crystal', 'Real crystals grow slowly, atom by atom.', false, 1],
-    ['tree', Math.round(150 * look.plants), look.flora, planet.id === 'sol:Earth' ? 'tree' : 'bulb tree', FACTS[planet.id] ?? 'Plants use light to make their food.', planet.id === 'sol:Earth', 1],
+    ['tree', Math.round(150 * look.plants), look.flora, planet.id === 'sol:Earth' ? 'tree' : 'bulb tree', says.tree, planet.id === 'sol:Earth', 1],
     ['cap', planet.id === 'sol:Earth' ? 0 : Math.round(110 * look.plants), look.flora, 'umbrella plant', 'Wide tops catch more light.', false, 1],
     ['tuft', Math.round(700 * look.plants), look.flora, 'grass', 'Grass bends in wind instead of breaking.', planet.id === 'sol:Earth', 0],
   ]
@@ -210,6 +206,30 @@ export function roverMesh() {
     ...shipEyes(1.3, 1.2).map((e) => { e.scale.multiplyScalar(0.8); e.position.x *= 0.75; return e }),
   )
   g.userData.wheels = wheels
+  return g
+}
+
+// The same ship after changing shape into a submarine: short fins, a little tower, a propeller
+// and two lamps. Its nose points along +z and its middle is at y = 0.
+export function subMesh() {
+  const g = new THREE.Group(), prop = new THREE.Group()
+  prop.add(solid(new THREE.BoxGeometry(1.5, 0.24, 0.07), '#ffc933'), solid(new THREE.BoxGeometry(0.24, 1.5, 0.07), '#ffc933'))
+  prop.position.set(0, 0, -3.5)
+  const lamp = (x) => at(new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff6c8', fog: false })), x, -0.3, 2.1)
+  g.add(
+    at(solid(new THREE.SphereGeometry(1, 12, 8), '#f7f4f0'), 0, 0, 0, 1.2, 0.95, 3),
+    at(solid(new THREE.SphereGeometry(1, 12, 8), '#17323f', { roughness: 0.1, metalness: 0.4 }), 0, 0.42, 1.2, 0.74, 0.5, 1.1),
+    at(solid(new THREE.CylinderGeometry(0.5, 0.62, 0.7, 10), '#ff5a36'), 0, 0.98, -0.4),
+    at(solid(new THREE.CylinderGeometry(0.05, 0.05, 0.7, 6), '#3b3047'), 0, 1.6, -0.4),
+    at(solid(new THREE.SphereGeometry(0.11, 8, 6), '#ffc933'), 0, 1.98, -0.4),
+    at(solid(new THREE.BoxGeometry(3.6, 0.14, 0.9), '#ff5a36'), 0, -0.1, -0.5),
+    at(solid(new THREE.BoxGeometry(0.14, 1.5, 0.8), '#ff5a36'), 0, 0, -2.5),
+    at(solid(new THREE.BoxGeometry(1.9, 0.14, 0.8), '#ff5a36'), 0, 0, -2.5),
+    at(solid(new THREE.CylinderGeometry(0.4, 0.6, 0.8, 10), '#3b3047'), 0, 0, -3, 1, 1, 1, Math.PI / 2),
+    prop, lamp(-0.7), lamp(0.7),
+    ...shipEyes(0.5, 2.17),
+  )
+  g.userData.prop = prop
   return g
 }
 

@@ -1,6 +1,7 @@
 import { connect } from '../shared/link.js'
 import { drawFace, speak } from '../shared/face.js'
 import { STOPS, NEEDS_BUTTON } from '../shared/stops.js'
+import { buildCard } from '../shared/genome.js'
 
 const $ = (id) => document.getElementById(id)
 const LIKES = { stars: 'Stars', planets: 'Planets', life: 'Life', build: 'Building' }
@@ -15,8 +16,9 @@ let alone = true, calmed = null // alone: no base station, so no robot. calmed: 
 drawFace($('face'))
 function hear(m) {
   if (m.settings || m.t === 'saved') hearSwitches(m)
-  if (m.t === 'state') { if (m.run !== run) $('nickname').value = m.settings.nickname; run = m.run; showNova(m.nova); showSettings(m.settings); showResets(m.resets); showQuiz(m.quiz) } // the quiz last, so its question is there whatever was just said
+  if (m.t === 'state') { if (m.run !== run) $('nickname').value = m.settings.nickname; run = m.run; showNova(m.nova); showSettings(m.settings); showResets(m.resets); showLook(m.look); showQuiz(m.quiz) } // the quiz last, so its question is there whatever was just said
   if (m.t === 'settings') showSettings(m.settings)
+  if (m.t === 'look') showLook(m.look)
   // Quiet at once. The switch itself still shows what is saved.
   if (m.t === 'voice') { settings.voice = m.voice; if (!m.voice) speak('') }
   if (m.t === 'nova') {
@@ -48,6 +50,18 @@ function hear(m) {
   if (m.t === 'body') { body = m.connected; if (body) speak(''); showRoam() }
   if (m.t === 'roam') { roam = m; showRoam() }
   if (m.t === 'saved') { $('unerased').hidden = !m.erasing; $('unsaved').hidden = m.ok || !!m.erasing }
+}
+
+// The printed pieces that match the creature the child chose in the Life Lab, as a list to follow.
+// Nothing is sent to the robot for this: a grown-up swaps the pieces by hand.
+function showLook(look) {
+  const card = buildCard(look?.genome)
+  $('look-words').textContent = card ? 'Your child chose a creature for Nova to look like. Switch Nova off, then:' : 'No creature is chosen yet. Your child can choose one in the Life Lab of the game.'
+  $('look-steps').replaceChildren(...(card?.steps ?? []).map((step) => {
+    const li = document.createElement('li')
+    li.textContent = step
+    return li
+  }))
 }
 
 // Fewer than before means that the last start over was lost before it was saved.
