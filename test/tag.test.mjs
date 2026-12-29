@@ -670,7 +670,8 @@ test('a clock that turns over during a long silence is still the same clock', as
 })
 
 test('a restart late in a long run, with its start line lost, is not taken for the clock turning over', async (t) => {
-  const it = setup(t)
+  const ranged = []
+  const it = setup(t, { onRange: (id, mm, measured) => ranged.push(it.ms) })
   it.start.L = 3 * 2 ** 30
   it.start.R = 3 * 2 ** 30
   await it.make()
@@ -678,9 +679,12 @@ test('a restart late in a long run, with its start line lost, is not taken for t
   it.run(3000, place)
   const before = it.seen.length
   assert.ok(before)
+  const mark = it.ms
   it.start.L = -it.ms
   it.start.R = -it.ms
   it.run(6000, place)
   assert.ok(it.seen.length > before, 'the tag is followed again')
+  assert.ok(ranged.some((ms) => ms > mark), 'the new clocks are read')
+  assert.ok(ranged.every((ms) => ms <= mark || ms > mark + 300), 'but not before they have settled')
   assert.ok(it.seen.slice(before).every((s) => s.age >= 0 && s.age < 500))
 })
