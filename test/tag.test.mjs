@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { readFile } from 'node:fs/promises'
-import { createTagReader, createEstimator, parseLine, rangeLine, check, bearingError, judge, BASELINE_MM, WINDOW_MS, FRESH_MS, LIVE_MS, SURE_MM } from '../server/tag.mjs'
+import { createTagReader, createEstimator, parseLine, rangeLine, check, startLine, parseStart, bearingError, judge, BASELINE_MM, WINDOW_MS, FRESH_MS, LIVE_MS, SURE_MM } from '../server/tag.mjs'
 import { createBody } from '../server/body.mjs'
 
 // Nothing here is a real radio. The distances are worked out from where a pretend tag is, with
@@ -563,6 +563,24 @@ test('a radio that restarts during a silence is heard again soon after, even wit
   it.run(10000, null) // the tag is away, and meanwhile the left radio restarts
   it.seq.L = 0
   it.start.L = -3000 // its new clock is already past the last time it was heard: 5000 + 3000 < 13000 - 3000
+  it.hear('left', `\u00ffrst:0x1 boot\n\n${startLine('L')}\n`) // what the chip prints, then the radio's own start line
   it.run(4000, place)
   assert.ok(it.seen.some((s) => s.ms > 13000), 'the tag is seen again within a few seconds')
+  assert.equal(parseStart('S L 00'), null, 'a start line with a wrong check is not believed')
+})
+
+test('many lost readings are not taken for a restart, so late lines stay old', async (t) => {
+  const it = setup(t)
+  await it.make()
+  const place = at(20, 2)
+  it.run(3000, place)
+  const mark = it.ms
+  // Nothing comes for a while, the counts jump far ahead, and then every line comes 20 seconds late.
+  it.run(25000, null)
+  it.seq.L += 40000
+  it.seq.R += 40000
+  it.start.L -= 20000
+  it.start.R -= 20000
+  it.run(6000, place)
+  assert.deepEqual(it.seen.filter((s) => s.ms > mark + 600), [], 'old readings are not passed on')
 })

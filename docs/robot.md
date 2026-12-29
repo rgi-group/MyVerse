@@ -355,6 +355,8 @@ U L 513 120344 1532 2B
 | `1532` | The distance to the tag, in millimetres |
 | `2B` | A check: every character before its space, XORed together, as two capital hex digits |
 
+Each body radio also prints one line when it starts, `S L` or `S R` with the same kind of check after it. That tells the Pi the radio's count and clock begin again. If that line is lost, the Pi goes on treating the radio as the old one and may throw its readings away as too old until the port is opened again. That errs on the side of standing still.
+
 A line that is not exactly this, or whose check does not fit, is thrown away. The check is a small one. It catches a line that was cut off or run together with the next, not every possible error.
 
 ### Can two radios 70 mm apart tell left from right?
