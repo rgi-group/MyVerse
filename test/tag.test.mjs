@@ -563,10 +563,10 @@ test('a radio that restarts during a silence is heard again soon after, even wit
   it.run(10000, null) // the tag is away, and meanwhile the left radio restarts
   it.seq.L = 0
   it.start.L = -3000 // its new clock is already past the last time it was heard: 5000 + 3000 < 13000 - 3000
-  it.hear('left', `\u00ffrst:0x1 boot\n\n${startLine('L')}\n`) // what the chip prints, then the radio's own start line
+  it.hear('left', `\u00ffrst:0x1 boot\n\n${startLine('L', it.ms + it.start.L)}\n`) // what the chip prints, then the radio's own start line
   it.run(4000, place)
   assert.ok(it.seen.some((s) => s.ms > 13000), 'the tag is seen again within a few seconds')
-  assert.equal(parseStart('S L 00'), null, 'a start line with a wrong check is not believed')
+  assert.equal(parseStart('S L 12 00'), null, 'a start line with a wrong check is not believed')
 })
 
 test('many lost readings are not taken for a restart, so late lines stay old', async (t) => {
@@ -583,4 +583,29 @@ test('many lost readings are not taken for a restart, so late lines stay old', a
   it.start.R -= 20000
   it.run(6000, place)
   assert.deepEqual(it.seen.filter((s) => s.ms > mark + 600), [], 'old readings are not passed on')
+})
+
+test('after a restart, distances that come late do not pass for new ones', async (t) => {
+  const it = setup(t)
+  await it.make()
+  const place = at(20, 2)
+  it.run(3000, place)
+  const mark = it.ms
+  // The left radio starts again and says so at once. Every distance after that comes 1200 ms late.
+  it.seq.L = 0
+  it.seq.R = 0
+  it.start.L = 500 - it.ms
+  it.start.R = 500 - it.ms
+  it.hear('left', `${startLine('L', 500)}\n`)
+  it.hear('right', `${startLine('R', 500)}\n`)
+  const held = [], end = it.ms + 5000
+  while (it.ms < end) {
+    it.ms++
+    t.mock.timers.tick(1)
+    if (it.ms % 125 === 0) held.push({ due: it.ms + 1200, path: 'left', text: `${it.line('L', place())}\n` })
+    if (it.ms % 125 === 3) held.push({ due: it.ms + 1200, path: 'right', text: `${it.line('R', place())}\n` })
+    while (held.length && held[0].due <= it.ms) { const h = held.shift(); it.hear(h.path, h.text) }
+    if (it.ms % 100 === 0) it.reader.tick()
+  }
+  assert.deepEqual(it.seen.filter((s) => s.ms > mark + 600), [], 'readings more than a second old are not passed on')
 })

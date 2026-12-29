@@ -37,12 +37,12 @@ export function check(text) {
 }
 export const rangeLine = (id, seq, ms, mm) => { const s = `U ${id} ${seq} ${ms} ${mm}`; return `${s} ${check(s)}` }
 const LINE = /^(U ([LR]) (\d{1,5}) (\d{1,10}) (\d{1,5})) ([0-9A-F]{2})$/
-// "S <L|R> <check>": the radio has just started, so its count and its clock begin again.
-const START = /^(S ([LR])) ([0-9A-F]{2})$/
-export const startLine = (id) => `S ${id} ${check(`S ${id}`)}`
+// "S <L|R> <radio's own ms> <check>": the radio has just started, so its count and its clock begin again.
+const START = /^(S ([LR]) (\d{1,10})) ([0-9A-F]{2})$/
+export const startLine = (id, ms) => { const s = `S ${id} ${ms}`; return `${s} ${check(s)}` }
 export function parseStart(line) {
   const m = START.exec(line)
-  return m && check(m[1]) === m[3] ? m[2] : null
+  return m && check(m[1]) === m[4] && Number(m[3]) <= 0xffffffff ? { id: m[2], ms: Number(m[3]) } : null
 }
 export function parseLine(line) {
   const m = LINE.exec(line)
@@ -163,7 +163,15 @@ export async function createTagReader({ paths, Serial, trim = 0, log = () => {},
 
   function take(text, at, from) {
     const began = parseStart(text)
-    if (began) { counts.lines++; clocks[began].again = true; return }
+    if (began) {
+      // The radio's new clock is tied to ours by this line itself, not by the first distance after it:
+      // distances that then come late show their real age. Its count begins again too.
+      counts.lines++
+      const c = clocks[began.id]
+      if (c.from && c.from !== from && at - c.heard < LIVE_MS) { clash = at; return }
+      Object.assign(c, { from, ms: began.ms, seq: -1, heard: at, off: at - began.ms, settle: at + SETTLE_MS })
+      return
+    }
     const p = parseLine(text)
     if (!p) { if (text) counts.bad++; return }
     counts.lines++
@@ -172,10 +180,9 @@ export async function createTagReader({ paths, Serial, trim = 0, log = () => {},
     if (c.from && c.from !== from && at - c.heard < LIVE_MS) { clash = at; return }
     // A new port or a restart: how old this radio's lines are has to be found out again. Silence alone is
     // not such a reason: lines that waited in a buffer through it would then pass for new ones.
-    // A radio says so when it starts, since its clock may already have passed the last time we heard it.
-    // Nothing is guessed from a jump in its count: many lost readings look the same as a restart there.
-    const fresh = c.from !== from || p.ms < c.ms || c.again
-    c.again = false
+    // A radio says so itself when it starts (above), since its clock may already have passed the last time
+    // we heard it. Nothing is guessed from a jump in its count: many lost readings look the same there.
+    const fresh = c.from !== from || p.ms < c.ms
     if (!fresh && p.seq === c.seq) return // the same reading twice
     if (!fresh) counts.lost += (p.seq - c.seq - 1) & 0xffff
     if (fresh) { c.off = Infinity; c.settle = at + SETTLE_MS }

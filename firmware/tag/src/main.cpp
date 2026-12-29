@@ -2,7 +2,7 @@
 // A body radio prints one line for each distance it measures to the tag:
 //   U <L|R> <count> <ms since it started> <distance in mm> <check>
 // and one line each time it starts, so the Pi knows its count and clock begin again:
-//   S <L|R> <check>
+//   S <L|R> <ms since it started> <check>
 // The check is every character before its space, XORed together, as two capital hex digits.
 // The Raspberry Pi works out the direction: server/tag.mjs. Nothing here has run on a real board.
 #include <Arduino.h>
@@ -52,8 +52,8 @@ void setup() {
 #ifdef ROLE_BODY
   // A new line first, so what the chip itself printed while starting does not spoil this one.
   Serial.println();
-  char hello[4] = { 'S', ' ', SIDE, 0 };
-  say(hello, 3);
+  char hello[20];
+  say(hello, snprintf(hello, sizeof hello, "S %c %lu", SIDE, (unsigned long)millis()));
 #endif
   SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI);
   DW1000Ranging.initCommunication(PIN_RST, PIN_SS, PIN_IRQ);
