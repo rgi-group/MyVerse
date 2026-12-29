@@ -150,7 +150,7 @@ export function judge({ left, right }) {
 // so it does not matter which radio is on which port, or whether both share one.
 // onSeen(bearing, metres, age): only a direction the reader is sure of, with the true age of its readings.
 // onLive(yes): the reader started or stopped delivering. Resolves to null with nothing to read.
-const CLOCK_TURN = 2 ** 32, TURN_MS = 60000
+const CLOCK_TURN = 2 ** 32, EARLY_MS = 1000
 
 export async function createTagReader({ paths, Serial, trim = 0, log = () => {}, onSeen = () => {}, onLive = () => {}, onRange = () => {}, now = () => performance.now(), every = TICK_MS } = {}) {
   const list = (Array.isArray(paths) ? paths : String(paths ?? '').split(',')).map((p) => String(p).trim()).filter(Boolean)
@@ -184,9 +184,12 @@ export async function createTagReader({ paths, Serial, trim = 0, log = () => {},
     // not such a reason: lines that waited in a buffer through it would then pass for new ones.
     // A radio says so itself when it starts (above), since its clock may already have passed the last time
     // we heard it. Nothing is guessed from a jump in its count: many lost readings look the same there.
-    // The radio's clock is 32 bits wide and begins again at nought after about 50 days. Seen right at that
-    // turn, it is the same clock going on, not a restart, and what is known of its timing is kept.
-    const turned = c.from === from && c.ms > CLOCK_TURN - TURN_MS && p.ms < TURN_MS
+    // The radio's clock is 32 bits wide and begins again at nought after about 50 days. A jump back of more
+    // than half of that is taken for this turn, however long the radio was silent over it: the same clock
+    // going on, so what is known of its timing is kept. Unless the line then comes sooner than that timing
+    // allows: then it was a restart whose start line was lost.
+    const lag = at - p.ms
+    const turned = c.from === from && c.ms - p.ms > CLOCK_TURN / 2 && lag >= c.off + CLOCK_TURN - EARLY_MS
     if (turned) c.off += CLOCK_TURN
     const fresh = c.from !== from || (p.ms < c.ms && !turned)
     if (!fresh && p.seq === c.seq) return // the same reading twice
@@ -195,7 +198,6 @@ export async function createTagReader({ paths, Serial, trim = 0, log = () => {},
     // The radio stamps each reading with its own clock. The smallest gap ever seen between that clock and
     // ours is taken as no delay at all, so a line that waited in a buffer shows its real age. It can only
     // make a reading look older than it is, never newer.
-    const lag = at - p.ms
     c.off = Math.min(lag, c.off === Infinity ? lag : c.off + DRIFT * (at - c.heard))
     Object.assign(c, { from, ms: p.ms, seq: p.seq, heard: at, ranged: at, mm: p.mm })
     if (at < c.settle) return

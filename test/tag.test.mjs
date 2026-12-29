@@ -646,3 +646,41 @@ test('a radio clock that turns over after 50 days is the same clock, so late lin
   it.run(1500, place)
   assert.ok(it.seen.length > before, 'the tag is followed again')
 })
+
+test('a clock that turns over during a long silence is still the same clock', async (t) => {
+  const it = setup(t)
+  it.start.L = 2 ** 32 - 30000
+  it.start.R = 2 ** 32 - 30000
+  await it.make()
+  const place = at(20, 2)
+  it.run(3000, place)
+  assert.ok(it.seen.length, 'the tag is followed before the silence')
+  it.run(100000) // nothing is heard while the clocks turn over
+  const mark = it.ms
+  const held = [], end = it.ms + 5000
+  while (it.ms < end) {
+    it.ms++
+    t.mock.timers.tick(1)
+    if (it.ms % 125 === 0) held.push({ due: it.ms + 1200, path: 'left', text: `${it.line('L', place())}\n` })
+    if (it.ms % 125 === 3) held.push({ due: it.ms + 1200, path: 'right', text: `${it.line('R', place())}\n` })
+    while (held.length && held[0].due <= it.ms) { const h = held.shift(); it.hear(h.path, h.text) }
+    if (it.ms % 100 === 0) it.reader.tick()
+  }
+  assert.deepEqual(it.seen.filter((s) => s.ms > mark), [], 'readings more than a second old are not passed on')
+})
+
+test('a restart late in a long run, with its start line lost, is not taken for the clock turning over', async (t) => {
+  const it = setup(t)
+  it.start.L = 3 * 2 ** 30
+  it.start.R = 3 * 2 ** 30
+  await it.make()
+  const place = at(20, 2)
+  it.run(3000, place)
+  const before = it.seen.length
+  assert.ok(before)
+  it.start.L = -it.ms
+  it.start.R = -it.ms
+  it.run(6000, place)
+  assert.ok(it.seen.length > before, 'the tag is followed again')
+  assert.ok(it.seen.slice(before).every((s) => s.age >= 0 && s.age < 500))
+})
