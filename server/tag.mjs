@@ -150,6 +150,8 @@ export function judge({ left, right }) {
 // so it does not matter which radio is on which port, or whether both share one.
 // onSeen(bearing, metres, age): only a direction the reader is sure of, with the true age of its readings.
 // onLive(yes): the reader started or stopped delivering. Resolves to null with nothing to read.
+const CLOCK_TURN = 2 ** 32, TURN_MS = 60000
+
 export async function createTagReader({ paths, Serial, trim = 0, log = () => {}, onSeen = () => {}, onLive = () => {}, onRange = () => {}, now = () => performance.now(), every = TICK_MS } = {}) {
   const list = (Array.isArray(paths) ? paths : String(paths ?? '').split(',')).map((p) => String(p).trim()).filter(Boolean)
   if (!list.length) return null
@@ -169,7 +171,7 @@ export async function createTagReader({ paths, Serial, trim = 0, log = () => {},
       counts.lines++
       const c = clocks[began.id]
       if (c.from && c.from !== from && at - c.heard < LIVE_MS) { clash = at; return }
-      Object.assign(c, { from, ms: began.ms, seq: -1, heard: at, off: at - began.ms, settle: at + SETTLE_MS })
+      Object.assign(c, { from, ms: began.ms, seq: -1, heard: at, ranged: -Infinity, off: at - began.ms, settle: at + SETTLE_MS })
       return
     }
     const p = parseLine(text)
@@ -182,7 +184,11 @@ export async function createTagReader({ paths, Serial, trim = 0, log = () => {},
     // not such a reason: lines that waited in a buffer through it would then pass for new ones.
     // A radio says so itself when it starts (above), since its clock may already have passed the last time
     // we heard it. Nothing is guessed from a jump in its count: many lost readings look the same there.
-    const fresh = c.from !== from || p.ms < c.ms
+    // The radio's clock is 32 bits wide and begins again at nought after about 50 days. Seen right at that
+    // turn, it is the same clock going on, not a restart, and what is known of its timing is kept.
+    const turned = c.from === from && c.ms > CLOCK_TURN - TURN_MS && p.ms < TURN_MS
+    if (turned) c.off += CLOCK_TURN
+    const fresh = c.from !== from || (p.ms < c.ms && !turned)
     if (!fresh && p.seq === c.seq) return // the same reading twice
     if (!fresh) counts.lost += (p.seq - c.seq - 1) & 0xffff
     if (fresh) { c.off = Infinity; c.settle = at + SETTLE_MS }
@@ -191,7 +197,7 @@ export async function createTagReader({ paths, Serial, trim = 0, log = () => {},
     // make a reading look older than it is, never newer.
     const lag = at - p.ms
     c.off = Math.min(lag, c.off === Infinity ? lag : c.off + DRIFT * (at - c.heard))
-    Object.assign(c, { from, ms: p.ms, seq: p.seq, heard: at, mm: p.mm })
+    Object.assign(c, { from, ms: p.ms, seq: p.seq, heard: at, ranged: at, mm: p.mm })
     if (at < c.settle) return
     const measured = p.ms + c.off
     onRange(p.id, p.mm, measured)
@@ -204,7 +210,7 @@ export async function createTagReader({ paths, Serial, trim = 0, log = () => {},
     function lost(mine) {
       if (it.port !== mine) return
       it.port = null
-      for (const c of Object.values(clocks)) if (c.from === it) { c.from = null; c.heard = -Infinity }
+      for (const c of Object.values(clocks)) if (c.from === it) { c.from = null; c.heard = -Infinity; c.ranged = -Infinity }
       if (closed) return
       // Tried again, politely: after 3 seconds, then less and less often, up to every half minute.
       it.retry = setTimeout(open, it.wait)
@@ -264,7 +270,7 @@ export async function createTagReader({ paths, Serial, trim = 0, log = () => {},
     tick,
     // For the bench tool and for a look at what is wrong.
     status() {
-      const at = now(), heard = (c) => (c.heard > -Infinity && at - c.heard <= LIVE_MS ? { mm: c.mm, ago: at - c.heard } : null)
+      const at = now(), heard = (c) => (c.ranged > -Infinity && at - c.ranged <= LIVE_MS ? { mm: c.mm, ago: at - c.ranged } : null)
       return {
         open: ports.filter((p) => p.port?.isOpen).length, ports: ports.length, left: heard(clocks.L), right: heard(clocks.R),
         twins: at - clash < LIVE_MS, estimate: latest, delivering: live, ...counts,

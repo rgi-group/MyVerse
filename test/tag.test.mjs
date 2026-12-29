@@ -47,7 +47,7 @@ function setup(t, { paths = ['left', 'right'], ...options } = {}) {
   // One line from one radio, as its sketch prints it, for a tag at this place.
   it.line = (id, place, spread = 0, bell = () => 0) => {
     const mm = Math.round(Math.hypot(place.x - (id === 'L' ? -35 : 35), place.y) + spread * bell())
-    return rangeLine(id, it.seq[id]++ & 0xffff, it.ms + it.start[id], Math.max(0, mm))
+    return rangeLine(id, it.seq[id]++ & 0xffff, (it.ms + it.start[id]) % 2 ** 32, Math.max(0, mm))
   }
   // Runs the clock. where(ms) is the tag's place in mm: x to Nova's right, y ahead. Each radio measures
   // "hz" times a second, the right one 3 ms after the left, and the reader looks every 100 ms.
@@ -608,4 +608,41 @@ test('after a restart, distances that come late do not pass for new ones', async
     if (it.ms % 100 === 0) it.reader.tick()
   }
   assert.deepEqual(it.seen.filter((s) => s.ms > mark + 600), [], 'readings more than a second old are not passed on')
+})
+
+test('a start line alone is not shown as a distance', async (t) => {
+  const it = setup(t)
+  await it.make()
+  it.hear('left', `${startLine('L', 12)}\n`)
+  assert.equal(it.reader.status().left, null)
+  it.run(1000, at(0, 2))
+  assert.ok(it.reader.status().left.mm > 1900)
+  it.hear('left', `${startLine('L', 12)}\n`)
+  assert.equal(it.reader.status().left, null, 'the distance from before the restart is not shown as a new one')
+})
+
+test('a radio clock that turns over after 50 days is the same clock, so late lines stay old', async (t) => {
+  const it = setup(t)
+  it.start.L = 2 ** 32 - 3000
+  it.start.R = 2 ** 32 - 3000
+  await it.make()
+  const place = at(20, 2)
+  it.run(2900, place)
+  assert.ok(it.seen.length, 'the tag is followed before the clocks turn over')
+  const mark = it.ms
+  // From just before the turn on, every line comes 1200 ms late.
+  const held = [], end = it.ms + 5000
+  while (it.ms < end) {
+    it.ms++
+    t.mock.timers.tick(1)
+    if (it.ms % 125 === 0) held.push({ due: it.ms + 1200, path: 'left', text: `${it.line('L', place())}\n` })
+    if (it.ms % 125 === 3) held.push({ due: it.ms + 1200, path: 'right', text: `${it.line('R', place())}\n` })
+    while (held.length && held[0].due <= it.ms) { const h = held.shift(); it.hear(h.path, h.text) }
+    if (it.ms % 100 === 0) it.reader.tick()
+  }
+  assert.deepEqual(it.seen.filter((s) => s.ms > mark + 600), [], 'readings more than a second old are not passed on')
+  // And with the delay gone, the same clocks are followed again without waiting to settle.
+  const before = it.seen.length
+  it.run(1500, place)
+  assert.ok(it.seen.length > before, 'the tag is followed again')
 })
