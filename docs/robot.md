@@ -394,7 +394,7 @@ Do this before the body is closed, and again after. MyVerse must not be running.
 1. **Set the distances.** Each board has its own antenna delay, and with the start value the distance can be wrong by a metre. Run `NOVA_TAG=<left>,<right> node scripts/tag-bench.mjs --watch`, and hold the tag exactly 2 m from the hump. If a radio shows more than 2 m, raise its `ANTENNA_DELAY` in `firmware/tag/platformio.ini`, and lower it for less: one step is about 5 mm. Load the sketch again. Leave the tag's own figure as it is. Repeat until both show 2 m to within 5 cm. Then check at 1 m and 4 m.
 2. **Left from right at 1 m.** Run `NOVA_TAG=<left>,<right> node scripts/tag-bench.mjs --metres 1` and follow its three steps: tag straight ahead, then half a metre to Nova's left, then to its right. It shows the distances, the noise it measures, and ends with `VERDICT: can tell left from right at 1 metres` or `VERDICT: cannot tell left from right at 1 metres`.
 3. **And at 3 m:** `--metres 3`.
-4. If it says the radios are in each other's place, swap their leads or their sketches, and start again.
+4. If it says the radios are in each other's place, put each radio in the other's place, or load each with the other's sketch, and start again. Swapping their USB leads changes nothing, because each radio says which side it is.
 5. **If either verdict is "cannot", stop here.** Leave `NOVA_TAG` out. Nova still plays, drives and talks.
 6. If both say "can", they also print an offset. The two offsets must be within 10 mm of each other. Start MyVerse with `NOVA_TAG_TRIM` set to it.
 7. Wheels in the air, a grown-up wearing the tag: press "Follow me". The wheels should turn toward the tag's side, and stop within a second when the tag is switched off.

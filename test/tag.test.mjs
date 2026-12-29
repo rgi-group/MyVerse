@@ -534,3 +534,22 @@ test('the bench verdict needs the right side most of the time and the wrong side
   assert.equal(swapped.swapped, true) // the two radios are in each other's place
   assert.equal(LIVE_MS > WINDOW_MS, true)
 })
+
+test('lines held back through a silence do not pass for new ones when they come', async (t) => {
+  const it = setup(t)
+  await it.make()
+  const place = at(20, 2)
+  it.run(3000, place)
+  assert.ok(it.seen.length > 0, 'the tag is seen while the lines come in time')
+  // The lines now wait 1200 ms somewhere on the way: first nothing comes, then each comes that much late.
+  const held = [], mark = it.ms, end = it.ms + 4000
+  while (it.ms < end) {
+    it.ms++
+    t.mock.timers.tick(1)
+    if (it.ms % 125 === 0) held.push({ due: it.ms + 1200, path: 'left', text: `${it.line('L', place())}\n` })
+    if (it.ms % 125 === 3) held.push({ due: it.ms + 1200, path: 'right', text: `${it.line('R', place())}\n` })
+    while (held.length && held[0].due <= it.ms) { const h = held.shift(); it.hear(h.path, h.text) }
+    if (it.ms % 100 === 0) it.reader.tick()
+  }
+  assert.deepEqual(it.seen.filter((s) => s.ms > mark + 600), [], 'readings more than a second old are not passed on')
+})

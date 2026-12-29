@@ -111,6 +111,7 @@ export class Universe {
         if (msg.genome !== null && !isGenome(msg.genome)) return []
         if ((this.state.look?.genome ?? null) === msg.genome) return []
         this.state.look = msg.genome ? { genome: msg.genome } : null
+        this.state.changed.look = (this.state.changed.look ?? 0) + 1
         // Told on its own, with no word or mood from Nova, so the robot's body does not react to it.
         return [{ t: 'look', look: this.state.look }]
       }

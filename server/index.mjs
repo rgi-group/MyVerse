@@ -291,7 +291,12 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
   }
   function apply(msg) {
     // Driving is not part of the adventure, so it is never stored: after a restart the robot stands still.
-    if (msg?.t === 'drive') return body.drive(Number(msg.x), Number(msg.y))
+    if (msg?.t === 'drive') {
+      const was = body.following()
+      body.drive(Number(msg.x), Number(msg.y))
+      if (was && !body.following()) broadcast(roamNews()) // steering by hand ended following: the pages must hear it
+      return
+    }
     if (msg?.t === 'stop') { body.stop(); return broadcast(roamNews()) }
     if (msg?.t === 'follow') { body.follow(msg.on === true && tagReady()); return broadcast(roamNews()) }
     const before = { ...universe.state.settings }

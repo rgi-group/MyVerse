@@ -89,6 +89,9 @@ export function createEstimator({ baseline = BASELINE_MM, trim = 0 } = {}) {
     estimate(now) {
       pairs = pairs.filter((p) => now - p.at <= WINDOW_MS && p.at <= now)
       for (const id of ['L', 'R']) alone[id] = alone[id].filter((p) => now - p.at <= WINDOW_MS)
+      // Old readings go before anything is decided, also when there are too few pairs for an answer.
+      steps = steps.filter((s) => now - s.at <= NOISE_MS)
+      late = late.filter((p) => now - p.at <= 2 * SUDDEN_MS && p.at <= now)
       if (pairs.length < MIN_PAIRS || now - Math.max(...pairs.map((p) => p.at)) > FRESH_MS) return null
       // One wild reading must not pull the average: what lies far from the middle one is left out.
       const mid = middle(pairs.map((p) => p.diff)), spread = 1.4826 * middle(pairs.map((p) => Math.abs(p.diff - mid)))
@@ -101,13 +104,11 @@ export function createEstimator({ baseline = BASELINE_MM, trim = 0 } = {}) {
       // seconds. A tag that moves sideways changes the difference slowly, which hardly shows in a step.
       // Every pair counts here, also the wild ones left out above: more than two of those in the time, and it declines.
       // So few steps give a rough figure, which can come out too low by chance, so it is taken a fifth higher.
-      steps = steps.filter((s) => now - s.at <= NOISE_MS)
       // Radios that were quiet for long and turn noisy, as when the child's body comes between: the long look
       // alone would go on trusting them for seconds. So each half second of the last second is measured by
       // itself too, and the worst figure of all counts. One wild pair in that second is forgiven, as above:
       // the step is then taken across it. Getting quiet again is believed only after the long time.
       const scatter = (list) => (list.length ? CAUTION * Math.sqrt(mean(list.map((s) => s.size ** 2)) / 2) : Infinity)
-      late = late.filter((p) => now - p.at <= 2 * SUDDEN_MS && p.at <= now)
       const calm = late.filter((p) => p.wild).length === 1 ? late.filter((p) => !p.wild) : late
       const jumps = calm.slice(1).map((p, i) => ({ at: p.at, size: Math.min(Math.abs(p.diff - calm[i].diff), 2 * baseline) }))
       const sudden = jumps.filter((j) => now - j.at <= SUDDEN_MS).map((end) => scatter(jumps.filter((j) => j.at <= end.at && end.at - j.at < SUDDEN_MS)))
@@ -160,8 +161,9 @@ export async function createTagReader({ paths, Serial, trim = 0, log = () => {},
     const c = clocks[p.id]
     // The same radio name on two ports means two radios were given the same side. Neither is believed.
     if (c.from && c.from !== from && at - c.heard < LIVE_MS) { clash = at; return }
-    // A new port, a restart or a long silence: how old this radio's lines are has to be found out again.
-    const fresh = c.from !== from || p.ms < c.ms || at - c.heard > 1000
+    // A new port or a restart: how old this radio's lines are has to be found out again. Silence alone is
+    // not such a reason: lines that waited in a buffer through it would then pass for new ones.
+    const fresh = c.from !== from || p.ms < c.ms
     if (!fresh && p.seq === c.seq) return // the same reading twice
     if (!fresh) counts.lost += (p.seq - c.seq - 1) & 0xffff
     if (fresh) { c.off = Infinity; c.settle = at + SETTLE_MS }

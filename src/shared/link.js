@@ -134,7 +134,8 @@ export function connect(onMessage, { keeper = browserKeeper() } = {}) {
       if (m.t === 'settings') {
         // A setting another tab has set since stays as it set it, and nothing is switched on late.
         m = Object.fromEntries(Object.entries(m).filter(([k]) => k === 't' || (was[k] === is[k] && last[k] !== true)))
-      } else if (m.t === 'answer') return [] // the quiz it was for may no longer be the one on screen
+      } else if (m.t === 'look' && (was.look ?? 0) !== (is.look ?? 0)) return [] // another tab has chosen since: its choice stays
+      else if (m.t === 'answer') return [] // the quiz it was for may no longer be the one on screen
       else if (restarted || ((m.t === 'build' || m.t === 'unbuild') && emptied.has(place(m)))) return []
       // No answer means it no longer fits, except for these two, which can count without one.
       return local.handle(m, at).length || m.t === 'event' || m.t === 'active' ? [[m, at]] : []

@@ -83,7 +83,7 @@ ask.close()
 const verdict = judge({ left: left.seen, right: right.seen }), pc = (x) => `${(100 * x).toFixed(0)}%`
 say(`\n  Right side told in ${pc(verdict.good)} of looks, wrong side in ${pc(verdict.bad)}, no answer in ${pc(verdict.quiet)}.`)
 say(`  The reader answers only when its smoothed difference is sure to ${SURE_MM} mm, which is 15 degrees.`)
-if (verdict.swapped) say('  Left and right came out the wrong way round every time: the two radios are in each other\'s place. Swap their leads or their sketches.')
+if (verdict.swapped) say('  Left and right came out the wrong way round every time: the two radios are in each other\'s place. Put each in the other\'s place, or load each with the other\'s sketch. Swapping USB leads changes nothing.')
 if (verdict.can) {
   say(`\nVERDICT: can tell left from right at ${metres} metres.`)
   say(`Start MyVerse with NOVA_TAG_TRIM=${trim}. If the test at another distance gives an offset more than 10 mm away from ${trim}, the radios are not good enough to follow.`)
