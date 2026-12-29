@@ -34,7 +34,7 @@ Open the addresses it prints: the game on a tablet or computer, the companion on
 
 See [docs/robot.md](docs/robot.md) for parts, wiring, the Raspberry Pi set-up, the Arduino sketch and the safety tests to do first. The body has not been built or tested yet. Tie long hair back when playing on the floor near it.
 
-Nova can also follow a tag that the child wears, with three small radio boards and no camera. The part that reads the radios is written and tested against pretend radios only. The radios may turn out too noisy to tell left from right; when the reader notices that, Nova says it cannot find the tag and stays where it is. It cannot notice every bad reading: for about half a second after the radios turn noisy, or when something steadily blocks one radio, Nova can still steer the wrong way. The guide has a bench test that gives a plain answer before a child tries it.
+Nova can also follow a tag that the child wears, with three small radio boards and no camera. The part that reads the radios is written and tested against pretend radios only. The radios may turn out too noisy to tell left from right; when the reader notices that, Nova says it cannot find the tag and stays where it is. It cannot notice every bad reading: for some seconds after the radios turn noisy, now and then, or when something steadily blocks one radio, Nova can still steer the wrong way. The guide has a bench test that gives a plain answer before a child tries it.
 
 ## What is real and what is imagined
 

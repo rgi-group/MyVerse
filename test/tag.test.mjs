@@ -553,3 +553,16 @@ test('lines held back through a silence do not pass for new ones when they come'
   }
   assert.deepEqual(it.seen.filter((s) => s.ms > mark + 600), [], 'readings more than a second old are not passed on')
 })
+
+test('a radio that restarts during a silence is heard again soon after, even with its clock ahead', async (t) => {
+  const it = setup(t)
+  await it.make()
+  const place = at(20, 2)
+  it.run(3000, place)
+  assert.ok(it.seen.length > 0)
+  it.run(10000, null) // the tag is away, and meanwhile the left radio restarts
+  it.seq.L = 0
+  it.start.L = -3000 // its new clock is already past the last time it was heard: 5000 + 3000 < 13000 - 3000
+  it.run(4000, place)
+  assert.ok(it.seen.some((s) => s.ms > 13000), 'the tag is seen again within a few seconds')
+})

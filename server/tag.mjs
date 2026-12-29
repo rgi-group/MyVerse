@@ -163,7 +163,10 @@ export async function createTagReader({ paths, Serial, trim = 0, log = () => {},
     if (c.from && c.from !== from && at - c.heard < LIVE_MS) { clash = at; return }
     // A new port or a restart: how old this radio's lines are has to be found out again. Silence alone is
     // not such a reason: lines that waited in a buffer through it would then pass for new ones.
-    const fresh = c.from !== from || p.ms < c.ms
+    // A radio that restarted counts its readings from nought again, so a count that went backwards gives a
+    // restart away even when its clock has already passed the last time we heard.
+    const back = ((p.seq - c.seq) & 0xffff) > 0x8000
+    const fresh = c.from !== from || p.ms < c.ms || back
     if (!fresh && p.seq === c.seq) return // the same reading twice
     if (!fresh) counts.lost += (p.seq - c.seq - 1) & 0xffff
     if (fresh) { c.off = Infinity; c.settle = at + SETTLE_MS }
