@@ -32,13 +32,13 @@ The printable body's own list has the screws, filament and printed parts. These 
 | MPU-6050 tilt sensor board that accepts 5 V | Flat on the tray, chip side up |
 | 2 × single WS2812B LED boards | The eyes |
 | 28 mm speaker and MAX98357 amplifier board | |
-| 3 × Makerfabs ESP32 UWB boards (the plain one, with a DW1000), 3 micro-USB data leads, and a small USB hub | For following: two in the body, one is the tag. Optional: Nova works without them. **They may not be able to tell left from right**, so read [the follow radios](#the-follow-radios) before buying. The hub is needed because the Pi has one USB data port, and the Nano has it |
+| 3 × Makerfabs ESP32 UWB boards (the plain one, with a DW1000), 3 micro-USB data leads (two with side-angled plugs for the body), and a small bare USB hub board | For following: two in the body, one is the tag. Optional: Nova works without them. **They may not be able to tell left from right**, so read [the follow radios](#the-follow-radios) before buying. The hub is needed because the Pi has one USB data port, and the Nano has it. There is no room for a boxed hub: a grown-up who solders wires a bare hub board, then wraps it fully in two layers of insulation |
 | A small safety-marked USB power bank and a closed pouch or case for the tag | The tag board cannot run from a coin cell |
-| USB power bank with a USB-C port rated **5 V, 3 A or more**, safety-marked | A whole one, as bought. Never loose cells. A 2.4 A port is not enough. The port should be near the middle of a short end, and a right-angle plug may stick out 12 mm at most. The body has room for about 5,000 mAh, so expect roughly half the run time of the earlier, larger one |
+| USB power bank with a USB-C port rated **5 V, 3 A or more**, safety-marked | A whole one, as bought. Never loose cells. A 2.4 A port is not enough. The port should be near the middle of a short end, and a right-angle plug may stick out 12 mm at most. **The bank is at most 58 mm wide, 92 mm long and 20 mm thick**, because it slides into a walled tunnel that keeps it away from the motors. Banks that narrow are mostly 3,000 to 4,000 mAh, so expect shorter play between charges. Never trim the walls to fit a wider one |
 | USB-C power-only lead or inlet board with two 5.1 kΩ resistors (CC1 and CC2 to ground) | A USB-C port gives 5 V only when it sees these |
 | Power button, reached from outside | It latches: in is on, out is off. It switches everything, so it must be rated for 3 A or more |
 | **Go button**: a small push button that springs back (momentary), with 330 Ω and 10 kΩ resistors | On the back. Nova moves only after it is pressed, at every start and after every stop below. Choose one that looks and feels different from the power button |
-| 2.5 A fast glass fuse in an in-line holder, and an electronic fuse (eFuse) board set to 2.0 A | For everything. The electronic one acts fast, the glass one is its back-up |
+| 3.15 A fast micro fuse and an electronic fuse (eFuse) set to 2.5 A, together on one small board (17 × 20 mm at most) | For everything. The electronic one acts fast, the glass one is its back-up |
 | 2 × 1 A fast fuses in holders | One for the motors, one for the Pi's branch. If the Pi's start-up blows its fuse, use 1.25 A there and no more |
 | Current-limit switch board set to 1.0 A, and 5 × 0.25 A resettable fuses | For the servos: the board for all of them, and one small fuse in the red wire of each |
 | Servo power switch: logic-level P-channel MOSFET (3 A or more), 2N7000, 2 × 10 kΩ | Or a ready-made 5 V high-side switch that is on while its input is high |
@@ -51,20 +51,21 @@ The printable body's own list has the screws, filament and printed parts. These 
 
 | From | To |
 |---|---|
-| Power bank 5 V | The 2.5 A glass fuse, then the 2.0 A electronic fuse, both within 50 mm of the plug. Then the power button, then the three branches |
+| Power bank 5 V | The fuse board (3.15 A fuse, then the 2.5 A electronic fuse), fixed behind its fence on the right bay wall, about 50 mm from the plug. Only the plug and its short tail move when the bank comes out. Then the power button, then the four branches |
 | **Motors:** 1 A fuse | DRV8833 VM |
 | **Brains:** 1 A fuse | Raspberry Pi 5 V, eye LEDs, amplifier. The Nano and the sensors get theirs from the Pi's USB |
+| **Radios** (only with follow radios): 0.8 A fuse | The hub's 5 V pad. The red wire in the lead from the Pi to the hub is cut, so the radios never draw through the Pi |
 | **Servos:** 1.0 A current-limit board | The servo power switch, then PCA9685 V+ (with the 1000 µF capacitor across it), then a 0.25 A resettable fuse in each servo's red wire |
 | **All grounds** | **Joined together** |
 | Nano USB | Pi USB data port, through the OTG adapter (power and data). With follow radios: the OTG adapter goes to the hub, and the Nano and both body radios go into the hub |
-| Follow radios, left and right | Each by its own USB lead into the hub. Nothing else is wired to them |
+| Follow radios, left and right | Each by its own USB lead, soldered to the hub board. Nothing else is wired to them |
 | Nano 5V | PCA9685 VCC, the seven distance sensors, the tilt sensor. **Not** the motor driver's sleep pin |
 | Nano A4 / A5 | SDA / SCL of the PCA9685, the seven distance sensors and the tilt sensor |
 | Nano A2 | The heartbeat circuit, then the tilt ball switch, then the **power line**: DRV8833 nSLEEP (often marked EEP or SLP), the gate of the 2N7000 in the servo power switch, and Nano A3. 22 kΩ from this line to ground |
 
 If the motor driver board has its own pull-up on the sleep pin, cut it, or the heartbeat cannot switch the driver off.
 
-**The follow radios add to the brains' branch, and that sum has not been done with real parts.** Each radio listens all the time and may draw well over 0.1 A. Measure the branch with both plugged in before trusting it. If its 1 A fuse (1.25 A at most) cannot carry them, do not fit a larger one: leave the radios out until someone who knows electronics has redone the power.
+**The follow radios have their own 0.8 A branch, and none of these currents has been measured on real parts.** By sums only, the hub and two radios draw about 0.45 A in play and 0.6 A at most, and everything together about 1.7 A in play and 2.4 A at most. That is why the main electronic fuse is 2.5 A. Measure each branch before trusting it. If a fuse blows, do not fit a larger one: leave the radios out until someone who knows electronics has looked at the power.
 
 Never fit larger fuses, and never power servos or motors from the Pi or the Nano. If something trips in normal play, find out why; do not just switch it on again. When the main fuse, the electronic fuse or the bank's own cut-out acts, the Pi stops without shutting down.
 
@@ -161,7 +162,7 @@ In millimetres from the middle of the body, seen from Nova: x to its right, y to
 | Front distance sensors | x ±30, z 34, looking ahead through the chest |
 | Stair sensors | Front (±71, -62), rear (±73.5, 74.5) |
 | Tilt sensor | (0, -58), flat on the tray |
-| Follow radios | Inside the rear hump at (±35, 40, 64), facing forward, so 70 apart |
+| Follow radios | Flat on the radio shelf in the rear hump, centred at x ±35 (so 70 apart), y 12 to 81, underside at z 65.5. The bare hub board sits between them, lower down |
 | Speaker | z 29 |
 | Head-turn servo | Lying front to back under the shoulders, seat at z 39 |
 | Tail servo | Axis at y 56 |
@@ -169,7 +170,7 @@ In millimetres from the middle of the body, seen from Nova: x to its right, y to
 | Servo board | (-49, -29), turned |
 | Motor and fuse board | (20, 43) |
 | Raspberry Pi | On a deck, x -37 to -7, y 15 to 80, z 44 |
-| Power bank | On the tray, y -11 to 81 |
+| Power bank | On the tray, y -8 to 84, in a tunnel with a 2 mm wall on each side between it and the motors. Nothing passes through the deck above it |
 
 - None of these are numbers in the sketch. The tilt check uses only how far "up" has moved, so it works anywhere on the tray and turned any way, as long as the board lies flat with its chips up. The stair sensors stop the wheels the moment they see an edge, with no distance worked out.
 - The front sensors look out lower than before, so the edge of their view meets the floor about 14 cm ahead. On an open floor they must not report anything in the way: bench test step 11 checks this.
@@ -178,6 +179,10 @@ In millimetres from the middle of the body, seen from Nova: x to its right, y to
 ## The printed body
 
 The printable body is a separate 3D design: <https://claude.ai/artifact/K82xgNaQP2R75de8UXmVJm> (private to the owner unless shared). It has the print files, the shopping list and step-by-step assembly, with steps for grown-ups and for children.
+
+Nova's look is the child's choice. The ears, tail and snout are soft printed pieces that click on and pull off: round or long ears, a long or short tail, and a cone snout or a flat cover. All are too big to swallow, and all come off in a fall instead of breaking.
+
+The follow tag has a printed case with a screwed lid and a soft clip. It is about 105 mm long, so it is worn on a belt or waistband at the hip, not on a wrist.
 
 Nothing has been printed or tested yet, and the sizes of bought parts are guesses, so do its three test prints first. Have someone who knows electronics check the wiring before first power-up, and someone qualified check the whole design before a child uses it.
 
@@ -274,7 +279,8 @@ while :; do printf 'E 1\nW 30 30\n' >&3; sleep 0.2; done
    To see the heartbeat circuit catch a frozen program, add `if (millis() > 20000) { wdt_disable(); for (;;); }` as the first line of `loop()` for one test, and drive. After 20 seconds the wheels must stop within a second. Without the `wdt_disable();` it tests the watchdog: `R` and `X start` must come too, and nothing moves until you press go. If the Nano instead goes dead or its light keeps blinking fast, it has the old bootloader. Take the line out again afterwards.
 10. Connect the Pi, with the body still open and the wheels still in the air. In the companion app, choose a grown-up PIN, tick "Robot may move its head, ears and tail" and "Robot may drive around", and press the go button. Then check each arrow turns the wheels the right way, and that letting go stops them.
 11. Drive with the app on a hard floor, with your hand ready. On an open floor it should not say that something is in the way. It should stop before a wall, forwards and backwards. Then test an edge: a sturdy low platform about 10 cm high, with cushions all round. Drive at the edge forwards, backwards and at a slant from each side. It must stop ten times out of ten, at the fastest the app can drive it. If it is not ten, lower `WHEEL_TOP` and start again.
-12. **Drop test, once, before the real power bank ever goes in.** Close the body with a wood block in the bank's place, cut to its size and weighted to its weight, about 120 g. With eye protection and no child nearby, drop it four times from 0.9 m onto a hard floor: on its face, its back, a side and upright. Nothing may open, crack to a sharp edge or come loose, and the block must not have moved. Ears, tail and muzzle may come off. Never drop the real power bank.
+    **Wool test at each wheel, before any child plays.** Long hair is tied back near Nova, always. With the body closed, feed a strand of wool onto a turning tyre, then feed one in behind the wheel, at its inner face. Hold the wool with a luggage scale: the pull must stay under 10 N, and the wool must not reach the motor's shaft. The collar behind each wheel is there to keep hair on a wide turn. It is not tested.
+12. **Drop test, once, before the real power bank ever goes in.** Close the body with a wood block in the bank's place, cut to its size and weighted to its weight, about 120 g. With eye protection and no child nearby, drop it five times from 0.9 m onto a hard floor: on its face, its back, a side, upright and upside down. Nothing may open, crack to a sharp edge or come loose, and the block must not have moved. Then open the body and look at every side of the block, the two bay walls, the deck above and the floor below: any dent, scratch or mark on the block means something reached it, and the real bank must not go in. Ears, tail and muzzle may come off. Never drop the real power bank.
 13. Fit the power bank, close the body, then repeat steps 9.5 and 11 once more.
 
 ## Serial protocol
