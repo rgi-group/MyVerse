@@ -5,6 +5,10 @@ import { STOPS, NEEDS_BUTTON } from '../src/shared/stops.js'
 
 export const MOODS = ['happy', 'curious', 'wow', 'love', 'think', 'sleepy']
 const BEAT_MS = 150, TAG_MS = 500
+// How near Nova comes when it follows. The radios measure straight to the tag, which is worn up to
+// about 0.75 m above them, so 1.3 m to the tag is about 1 m along the floor: Nova stops a good step
+// behind the child's heels, and never where a step back would land on it.
+export const FOLLOW_SLOW_M = 2.0, FOLLOW_STOP_M = 1.3
 const WAITS = new Set([null, 'near', 'tag']) // following goes on by itself after these. Every other stop ends it
 
 export async function createBody({ path, speech, log, onTouch, onStatus, onEvent = () => {}, Serial, tag }) {
@@ -169,7 +173,7 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
       expectTag(age)
       tagLost = false
       if (reason === 'tag') stopped(null)
-      const turn = clamp(bearing / 60, 1), go = metres > 1.5 ? 0.8 : metres > 0.8 ? 0.4 : 0 // stay an arm's length away
+      const turn = clamp(bearing / 60, 1), go = metres > FOLLOW_SLOW_M ? 0.8 : metres > FOLLOW_STOP_M ? 0.4 : 0
       wheels(go + turn * 0.5, go - turn * 0.5)
     },
     close() {

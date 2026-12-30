@@ -463,6 +463,16 @@ test('the wheels turn only when allowed, stop by themselves, and follow only a t
   assert.equal(last(), 'W -25 25') // a sharp turn is held to the same limit
   body.seen(30, 0.5)
   assert.equal(last(), 'W 15 -15') // close enough: turn to face, do not come nearer
+  // The tag is worn high above the radios, so Nova stops while the tag is still 1.3 m away:
+  // about 1 m along the floor, and never at the child's heels.
+  body.seen(0, 1.25)
+  assert.equal(last(), 'W 0 0')
+  body.seen(0, 1.0)
+  assert.equal(last(), 'W 0 0')
+  body.seen(0, 1.6)
+  assert.equal(last(), 'W 24 24') // slow on the way in
+  body.seen(0, 2.5)
+  assert.equal(last(), 'W 48 48')
   t.mock.timers.tick(1100)
   assert.equal(last(), 'W 0 0') // the tag went quiet
   body.drive(0, -1)
