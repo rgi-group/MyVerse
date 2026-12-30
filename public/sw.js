@@ -19,12 +19,17 @@ self.addEventListener('message', (e) => {
     for (let i = 0; i < todo.length && i < 400; i++) {
       try {
         const url = new URL(todo[i], self.location.href)
-        if (url.origin !== self.location.origin || /\/ws$/.test(url.pathname) || await kept.match(url.href)) continue
-        const got = await fetch(url.href)
-        if (!got.ok || got.type !== 'basic') continue
-        // A page names its own script and style files. Those are kept with it.
-        if (/\/$|\.html$/.test(url.pathname)) for (const m of (await got.clone().text()).matchAll(/(?:src|href)="([^"#?]+\.(?:js|css))"/g)) todo.push(new URL(m[1], url.href).href)
-        await kept.put(url.href, got)
+        if (url.origin !== self.location.origin || /\/ws$/.test(url.pathname)) continue
+        let have = await kept.match(url.href)
+        if (!have) {
+          const got = await fetch(url.href)
+          if (!got.ok || got.type !== 'basic') continue
+          have = got.clone()
+          await kept.put(url.href, got)
+        }
+        // A page names its own script and style files. Those are kept with it. A page kept on an
+        // earlier visit is read again too, so a file that failed then is fetched now.
+        if (/\/$|\.html$/.test(url.pathname)) for (const m of (await have.clone().text()).matchAll(/(?:src|href)="([^"#?]+\.(?:js|css))"/g)) todo.push(new URL(m[1], url.href).href)
       } catch { /* one file that cannot be fetched does not stop the rest */ }
     }
   })())

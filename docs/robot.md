@@ -40,6 +40,7 @@ The printable body's own list has the screws, filament and printed parts. These 
 | **Go button**: a small push button that springs back (momentary), with 330 Ω and 10 kΩ resistors | On the back. Nova moves only after it is pressed, at every start and after every stop below. Choose one that looks and feels different from the power button |
 | 3.15 A fast micro fuse and an electronic fuse (eFuse) set to 2.5 A, together on one small board (17 × 20 mm at most) | For everything. The electronic one acts fast, the glass one is its back-up |
 | 2 × 1 A fast fuses in holders | One for the motors, one for the Pi's branch. If the Pi's start-up blows its fuse, use 1.25 A there and no more |
+| 0.8 A fast fuse in a holder | Only with the follow radios: for the hub's own branch |
 | Current-limit switch board set to 1.0 A, and 5 × 0.25 A resettable fuses | For the servos: the board for all of them, and one small fuse in the red wire of each |
 | Servo power switch: logic-level P-channel MOSFET (3 A or more), 2N7000, 2 × 10 kΩ | Or a ready-made 5 V high-side switch that is on while its input is high |
 | Tilt ball switch, such as SW-520D, and a 22 kΩ resistor | Upright on the tray, so it conducts only while Nova stands |
@@ -53,8 +54,8 @@ The printable body's own list has the screws, filament and printed parts. These 
 |---|---|
 | Power bank 5 V | The fuse board (3.15 A fuse, then the 2.5 A electronic fuse), fixed behind its fence on the right bay wall, about 50 mm from the plug. Only the plug and its short tail move when the bank comes out. Then the power button, then the four branches |
 | **Motors:** 1 A fuse | DRV8833 VM |
-| **Brains:** 1 A fuse | Raspberry Pi 5 V, eye LEDs, amplifier. The Nano and the sensors get theirs from the Pi's USB |
-| **Radios** (only with follow radios): 0.8 A fuse | The hub's 5 V pad. The red wire in the lead from the Pi to the hub is cut, so the radios never draw through the Pi |
+| **Brains:** 1 A fuse | Raspberry Pi 5 V, eye LEDs, amplifier. Without follow radios, the Nano and the sensors get theirs from the Pi's USB |
+| **Radios** (only with follow radios): 0.8 A fuse | The hub's 5 V pad. The red wire in the lead from the Pi to the hub is cut, so nothing on the hub draws through the Pi. The Nano plugs into the hub, so it and its sensors are on this branch too |
 | **Servos:** 1.0 A current-limit board | The servo power switch, then PCA9685 V+ (with the 1000 µF capacitor across it), then a 0.25 A resettable fuse in each servo's red wire |
 | **All grounds** | **Joined together** |
 | Nano USB | Pi USB data port, through the OTG adapter (power and data). With follow radios: the OTG adapter goes to the hub, and the Nano and both body radios go into the hub |
@@ -65,7 +66,7 @@ The printable body's own list has the screws, filament and printed parts. These 
 
 If the motor driver board has its own pull-up on the sleep pin, cut it, or the heartbeat cannot switch the driver off.
 
-**The follow radios have their own 0.8 A branch, and none of these currents has been measured on real parts.** By sums only, the hub and two radios draw about 0.45 A in play and 0.6 A at most, and everything together about 1.7 A in play and 2.4 A at most. That is why the main electronic fuse is 2.5 A. Measure each branch before trusting it. If a fuse blows, do not fit a larger one: leave the radios out until someone who knows electronics has looked at the power.
+**The follow radios have their own 0.8 A branch, and none of these currents has been measured on real parts.** By sums only, the hub and two radios draw about 0.45 A in play and 0.6 A at most. The Nano and its sensors are on the same branch and are not in that sum; they may add around 0.1 A, which leaves little room under 0.8 A. Everything together comes to about 1.7 A in play and 2.4 A at most. That is why the main electronic fuse is 2.5 A. Measure each branch before trusting it. If a fuse blows, do not fit a larger one: leave the radios out until someone who knows electronics has looked at the power.
 
 Never fit larger fuses, and never power servos or motors from the Pi or the Nano. If something trips in normal play, find out why; do not just switch it on again. When the main fuse, the electronic fuse or the bank's own cut-out acts, the Pi stops without shutting down.
 

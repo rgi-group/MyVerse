@@ -72,8 +72,8 @@ test('after one visit the kept copy holds the page and its files, so the next vi
   const code = await readFile(at('public/sw.js'), 'utf8')
   const heard = {}, store = new Map(), names = new Map([['myverse-0', 1], ['other-app-offline-v3', 1], ['myverse-1', 1]])
   const kept = { match: async (r) => store.get(r.url ?? r), put: async (r, v) => { store.set(r.url ?? r, v) } }
-  let online = true
-  const fetch = async (r) => { const url = r.url ?? r; if (!online || /broken/.test(url)) throw new TypeError('offline'); return { ok: true, type: 'basic', url, from: 'net', clone() { return this }, text: async () => (/companion\.html$/.test(url) ? '<link href="./assets/c-9.css"><script src="./assets/c-9.js"></script><a href="./index.html">' : '') } }
+  let online = true, flaky = true
+  const fetch = async (r) => { const url = r.url ?? r; if (!online || /broken/.test(url) || (flaky && /c-9\.js$/.test(url))) throw new TypeError('offline'); return { ok: true, type: 'basic', url, from: 'net', clone() { return this }, text: async () => (/companion\.html$/.test(url) ? '<link href="./assets/c-9.css"><script src="./assets/c-9.js"></script><a href="./index.html">' : '') } }
   const self = { location: { origin: 'https://example.test', href: 'https://example.test/play/sw.js' }, addEventListener: (kind, f) => { heard[kind] = f }, skipWaiting() {}, clients: { claim() {} } }
   new Function('self', 'caches', 'fetch', code)(self, { open: async () => kept, keys: async () => [...names.keys()], delete: async (n) => names.delete(n) }, fetch)
   let work
@@ -82,6 +82,12 @@ test('after one visit the kept copy holds the page and its files, so the next vi
   assert.deepEqual([...names.keys()], ['other-app-offline-v3', 'myverse-1']) // another app's files are not ours to delete
   heard.message({ data: { keep: ['https://example.test/play/index.html', 'https://example.test/play/broken.js', 'https://other.test/x.js', 'https://example.test/ws', 'https://example.test/play/assets/a-1.js', 'https://example.test/play/companion.html'] }, waitUntil: (p) => { work = p } })
   await work
+  // The companion's script failed this once. Its page is kept, and the script is not.
+  assert.equal(store.has('https://example.test/play/assets/c-9.js'), false)
+  flaky = false
+  heard.message({ data: { keep: ['https://example.test/play/index.html', 'https://example.test/play/companion.html'] }, waitUntil: (p) => { work = p } })
+  await work
+  // On the next visit the kept page is read again, so the missing script is fetched then.
   // The other page's own script and style are found in it and kept too.
   assert.deepEqual([...store.keys()], ['https://example.test/play/index.html', 'https://example.test/play/assets/a-1.js', 'https://example.test/play/companion.html', 'https://example.test/play/assets/c-9.css', 'https://example.test/play/assets/c-9.js'])
   heard.message({ data: 'something else', waitUntil() { throw new Error('not for us') } })
