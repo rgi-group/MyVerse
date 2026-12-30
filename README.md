@@ -42,7 +42,7 @@ To test on a phone today: run the three commands above on a computer, then open 
 
 To keep it like an app, open the game in the phone's browser and choose **Add to Home Screen** (Safari: the share button. Chrome: the three-dot menu). It then opens full screen with Nova as its picture.
 
-Phones only let a page keep itself for use with no connection, and only offer **Install**, when the page comes from an `https` address. The base station on your Wi-Fi is plain `http`, so there the home screen picture works but the game still needs the Wi-Fi each time. Put the `dist` folder on any `https` web host and the game keeps itself after the first visit. On a host with no base station it saves on that phone only, and the companion page has nothing to talk to.
+Phones only let a page keep itself for use with no connection, and only offer **Install**, when the page comes from an `https` address. The base station on your Wi-Fi is plain `http`, so there the home screen picture works but the game still needs the Wi-Fi each time. Put the `dist` folder on any `https` web host and the game keeps itself after the first visit. On a host with no base station it saves on that phone only. The companion page opened in the same browser still shares that adventure and its settings with the game; other phones and tablets do not see it, and there is no robot to drive.
 
 This has been checked in a phone-sized browser on a computer, not yet on a real phone.
 

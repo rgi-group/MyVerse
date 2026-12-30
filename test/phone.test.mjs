@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile, access } from 'node:fs/promises'
 import { stickPush } from '../src/game/stick.js'
 import { foldWords } from '../src/game/fit.js'
-import { canKeep, keepAsApp } from '../src/shared/install.js'
+import { canKeep, keepAsApp, loaded } from '../src/shared/install.js'
 
 const at = (name) => new URL(`../${name}`, import.meta.url)
 
@@ -53,8 +53,42 @@ test('keeping the game registers the file next to the page, once the page has lo
   assert.equal(keepAsApp(w), true)
   assert.deepEqual(asked, [])
   assert.equal(waits[0][0], 'load')
-  waits[0][1]()
+  const told = []
+  w.navigator.serviceWorker.ready = Promise.resolve({ active: { postMessage: (m) => told.push(m) } })
+  w.performance = { getEntriesByType: () => [{ name: 'https://example.test/play/assets/a-1.js' }, { name: 'https://other.test/x.js' }, { name: 'not a url' }] }
+  await waits[0][1]()
   assert.deepEqual(asked, ['https://example.test/play/sw.js'])
+  // The page tells the keeper what it loaded before the keeper was there, and only its own files.
+  assert.equal(told.length, 1)
+  assert.ok(told[0].keep.includes('https://example.test/play/index.html') && told[0].keep.includes('https://example.test/play/assets/a-1.js') && told[0].keep.includes('https://example.test/play/companion.html'))
+  assert.ok(told[0].keep.every((u) => u.startsWith('https://example.test/')))
+  assert.equal(new Set(told[0].keep).size, told[0].keep.length)
+  const first = loaded({ document: w.document })
+  for (const f of ['', 'index.html', 'companion.html', 'manifest.webmanifest', 'data/stars.bin', 'data/named.json', 'planets/Mars.webp']) assert.ok(first.includes('https://example.test/play/' + f), f)
+  for (const f of first) if (!f.endsWith('/')) await access(at('public/' + f.replace('https://example.test/play/', '')).pathname.replace('/public/index.html', '/index.html').replace('/public/companion.html', '/companion.html'))
+})
+
+test('after one visit the kept copy holds the page and its files, so the next visit needs no connection', async () => {
+  const code = await readFile(at('public/sw.js'), 'utf8')
+  const heard = {}, store = new Map(), names = new Map([['myverse-0', 1], ['other-app-offline-v3', 1], ['myverse-1', 1]])
+  const kept = { match: async (r) => store.get(r.url ?? r), put: async (r, v) => { store.set(r.url ?? r, v) } }
+  let online = true
+  const fetch = async (r) => { const url = r.url ?? r; if (!online || /broken/.test(url)) throw new TypeError('offline'); return { ok: true, type: 'basic', url, from: 'net', clone() { return this }, text: async () => (/companion\.html$/.test(url) ? '<link href="./assets/c-9.css"><script src="./assets/c-9.js"></script><a href="./index.html">' : '') } }
+  const self = { location: { origin: 'https://example.test', href: 'https://example.test/play/sw.js' }, addEventListener: (kind, f) => { heard[kind] = f }, skipWaiting() {}, clients: { claim() {} } }
+  new Function('self', 'caches', 'fetch', code)(self, { open: async () => kept, keys: async () => [...names.keys()], delete: async (n) => names.delete(n) }, fetch)
+  let work
+  heard.activate({ waitUntil: (p) => { work = p } })
+  await work
+  assert.deepEqual([...names.keys()], ['other-app-offline-v3', 'myverse-1']) // another app's files are not ours to delete
+  heard.message({ data: { keep: ['https://example.test/play/index.html', 'https://example.test/play/broken.js', 'https://other.test/x.js', 'https://example.test/ws', 'https://example.test/play/assets/a-1.js', 'https://example.test/play/companion.html'] }, waitUntil: (p) => { work = p } })
+  await work
+  // The other page's own script and style are found in it and kept too.
+  assert.deepEqual([...store.keys()], ['https://example.test/play/index.html', 'https://example.test/play/assets/a-1.js', 'https://example.test/play/companion.html', 'https://example.test/play/assets/c-9.css', 'https://example.test/play/assets/c-9.js'])
+  heard.message({ data: 'something else', waitUntil() { throw new Error('not for us') } })
+  online = false
+  const ask = (url) => new Promise((done, fail) => heard.fetch({ request: { method: 'GET', url, mode: 'navigate' }, respondWith: (p) => p.then(done, fail) }))
+  assert.equal((await ask('https://example.test/play/index.html')).url, 'https://example.test/play/index.html')
+  assert.equal((await ask('https://example.test/play/assets/a-1.js')).url, 'https://example.test/play/assets/a-1.js')
 })
 
 test('the app card names the game, opens it full screen, and its pictures are there', async () => {
