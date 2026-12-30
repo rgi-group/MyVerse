@@ -1,4 +1,4 @@
-// Nova's follow radios: two in the body, one in the wrist tag. Makerfabs ESP32 UWB boards (DW1000).
+// Nova's follow radios: two in the body, one in the tag the child wears. Makerfabs ESP32 UWB boards (DW1000).
 // A body radio prints one line for each distance it measures to the tag:
 //   U <L|R> <count> <ms since it started> <distance in mm> <check>
 // and one line each time it starts, so the Pi knows its count and clock begin again:

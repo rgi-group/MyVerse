@@ -152,7 +152,7 @@ export async function createBody({ path, speech, log, onTouch, onStatus, onEvent
       wheels(clamp(y, 1) + clamp(x, 1) * 0.6, clamp(y, 1) - clamp(x, 1) * 0.6)
     },
     stop,
-    // Following needs a wrist tag reader, which calls seen() a few times a second. With none it stays off.
+    // Following needs a tag reader, which calls seen() a few times a second. With none it stays off.
     canFollow: () => !!tag,
     following: () => following,
     reason: () => reason,

@@ -416,7 +416,7 @@ test('the body is told again and again whether it may move, and a late open is c
   assert.deepEqual(sent, [])
 })
 
-test('the wheels turn only when allowed, stop by themselves, and follow only a wrist tag', async (t) => {
+test('the wheels turn only when allowed, stop by themselves, and follow only a tag', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
   const sent = []
   let port
@@ -1087,7 +1087,7 @@ test('a tag that goes quiet while something is in the way is reported once the w
   body.close()
 })
 
-test('the Follow button shows only while the wrist-tag reader delivers, and following ends when the tag stays away', async (t) => {
+test('the Follow button shows only while the tag reader delivers, and following ends when the tag stays away', async (t) => {
   let port, radio
   const sent = []
   class Serial extends EventEmitter {

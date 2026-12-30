@@ -1,0 +1,20 @@
+{
+  "name": "MyVerse",
+  "short_name": "MyVerse",
+  "description": "A space game for children: real stars, planets to land on, things to build and creatures to design, with Nova the robot scientist.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d0a14",
+  "theme_color": "#0d0a14",
+  "categories": ["games", "education", "kids"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Nova companion", "url": "./companion.html", "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+  ]
+}

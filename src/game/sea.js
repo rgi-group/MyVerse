@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { seaLight, SUNK } from '../shared/worlds.js'
 import { rng, clamp } from '../shared/rng.js'
 import { quality } from './quality.js'
+import { stick } from './stick.js'
 import { subMesh } from './look.js'
 
 // Under the sea. The ship has changed shape into a submarine. The light fades on the way down,
@@ -222,8 +223,9 @@ export function createSea(canvas, planet, sea, look, hooks = {}) {
       return out
     },
     update(dt, time) {
-      const mx = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
-      const mz = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0)
+      let mx = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
+      let mz = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0)
+      if (controls.enabled) { mx += stick.x; mz += stick.y } // the thumb pad on a touch screen
       let moving = false
       if (mx || mz) {
         goal = null

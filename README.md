@@ -30,6 +30,22 @@ npm start
 
 Open the addresses it prints: the game on a tablet or computer, the companion on a phone on the same Wi-Fi. With no server the game still works and saves in the browser.
 
+## Try it on a phone or tablet
+
+The game and the companion both fit a phone, upright or on its side.
+
+- **Tap** a star, a planet or the ground to choose it or walk there. **Drag** to look around and **pinch** to zoom.
+- On a planet and under the sea a **round pad** appears in the corner on touch screens. Hold it and slide to walk, drive or steer.
+- **Hide** puts the white panel away so the whole world shows. **Show** brings it back.
+
+To test on a phone today: run the three commands above on a computer, then open the game address it prints on a phone on the same Wi-Fi.
+
+To keep it like an app, open the game in the phone's browser and choose **Add to Home Screen** (Safari: the share button. Chrome: the three-dot menu). It then opens full screen with Nova as its picture.
+
+Phones only let a page keep itself for use with no connection, and only offer **Install**, when the page comes from an `https` address. The base station on your Wi-Fi is plain `http`, so there the home screen picture works but the game still needs the Wi-Fi each time. Put the `dist` folder on any `https` web host and the game keeps itself after the first visit. On a host with no base station it saves on that phone only, and the companion page has nothing to talk to.
+
+This has been checked in a phone-sized browser on a computer, not yet on a real phone.
+
 ## Put it in the robot
 
 See [docs/robot.md](docs/robot.md) for parts, wiring, the Raspberry Pi set-up, the Arduino sketch and the safety tests to do first. The body has not been built or tested yet. Tie long hair back when playing on the floor near it.
@@ -93,6 +109,7 @@ Opening the universe to other families needs accounts, moderation and legal work
 | `src/shared` | Rules used everywhere: Nova's brain, DNA, planets, shared universe |
 | `src/game` | The 3D game |
 | `src/companion` | The phone app |
+| `public` | The star map, planet pictures, the app card and pictures for a phone's home screen, and `sw.js`, which keeps the game for use with no connection |
 | `server` | Base station on the Raspberry Pi, the link to the body, and the reader for the follow tag (`tag.mjs`) |
 | `firmware` | Arduino sketch: wheels, servos, eyes and the sensors that stop the robot. `firmware/tag` is the sketch for the follow radios |
 | `scripts/tag-bench.mjs` | Bench test for the follow radios: can they tell left from right? |

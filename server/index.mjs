@@ -20,7 +20,7 @@ const squash = promisify(gzip)
 // Text and the star map shrink well. Fonts are already packed.
 const SQUASHED = new Set(['.html', '.js', '.css', '.json', '.svg', '.bin'])
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml', '.bin': 'application/octet-stream' }
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml', '.bin': 'application/octet-stream', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
 
 // A hostile website can point its own name at this machine (DNS rebinding), so names must be
 // ones we know. A bare IP address cannot be faked that way. MYVERSE_HOST adds a custom name.
@@ -216,7 +216,7 @@ export async function startServer({ port = 8080, dist = path.join(root, 'dist'),
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))
   })
 
-  // The wrist-tag reader, if its radios are plugged in and named in NOVA_TAG. It only ever calls body.seen(),
+  // The tag reader, if its radios are plugged in and named in NOVA_TAG. It only ever calls body.seen(),
   // so every rule of the body still holds: the settings, the go button, each stop and the half second.
   let quiet = null
   const reader = await createTagReader({

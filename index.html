@@ -6,6 +6,8 @@
 <meta name="description" content="MyVerse is a 3D space exploration game for children. Fly through a map of over 112,000 real stars, land on planets, build with blocks, and design creatures from DNA letters in a life lab. Nova, an orange robot companion, gives missions and quizzes. Also: galaxy simulator, star map, creature builder, educational sandbox.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d0a14">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="/src/style.css">
 </head>
 <body class="game" data-view="loading">
@@ -35,6 +37,8 @@
 
 <section id="card" hidden></section>
 <section id="tools" hidden></section>
+<button id="fold" class="white" hidden>Hide</button>
+<div id="stick" aria-hidden="true"><i></i></div>
 
 <dialog id="places">
   <form method="dialog"><h2>Where shall we go?</h2><button class="white">Close</button></form>

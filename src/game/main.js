@@ -10,6 +10,9 @@ import { createSurface, createLab } from './surface.js'
 import { createCell, CELL_PARTS } from './cell.js'
 import { createSea } from './sea.js'
 import { refocus, strayLook } from './panel.js'
+import { fitScreen } from './fit.js'
+import { createStick } from './stick.js'
+import { keepAsApp } from '../shared/install.js'
 import { experimentsFor } from '../shared/experiments.js'
 import { starTemp, starKind, tempColour } from './colour.js'
 import { solarPlanets, exoPlanets, imaginedPlanets, TYPE_LABEL, seaZone, seaPress } from '../shared/worlds.js'
@@ -140,6 +143,9 @@ const link = connect((m) => {
 const post = link.send
 link.send = (m) => post({ run: state.run, ...m })
 $('face').onclick = () => link.send({ t: 'touch' })
+fitScreen()
+createStick($('stick'))
+keepAsApp()
 addEventListener('pointerdown', () => { touched = true; mood(moodSeed()) }, { once: true })
 // Looking around changes nothing, but it is still play time.
 let lastActive = 0
@@ -439,7 +445,7 @@ function drawSea() {
     found.length ? el('div', { className: 'finds' }, found.map((f) => el('p', {}, badge(f.real), ` ${f.name}. ${f.fact}`))) : null,
     el('p', { className: 'small' }, badge(o.real), shown.press),
     el('p', { className: 'small' }, badge(false), ` ${o.note}`),
-    el('p', { className: 'small', textContent: `Glow gems found: ${world().gems?.length ?? 0} of ${GEMS}. Tap the water to steer. Keys: arrows steer, F goes deeper, R goes up.` }),
+    el('p', { className: 'small', textContent: `Glow gems found: ${world().gems?.length ?? 0} of ${GEMS}. Tap the water to steer, or slide the round pad. Keys: arrows steer, F goes deeper, R goes up.` }),
   )
   $('tools').scrollTop = scroll
   // The buttons were made anew, so a keyboard player keeps their place.

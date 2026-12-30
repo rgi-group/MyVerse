@@ -2,6 +2,7 @@ import { connect } from '../shared/link.js'
 import { drawFace, speak } from '../shared/face.js'
 import { STOPS, NEEDS_BUTTON } from '../shared/stops.js'
 import { buildCard } from '../shared/genome.js'
+import { keepAsApp } from '../shared/install.js'
 
 const $ = (id) => document.getElementById(id)
 const LIKES = { stars: 'Stars', planets: 'Planets', life: 'Life', build: 'Building' }
@@ -268,8 +269,8 @@ function showRoam() {
   $('follow').hidden = !roam.canFollow
   $('follow').setAttribute('aria-pressed', String(roam.following))
   $('follow').textContent = roam.following ? 'Stop following' : 'Follow me'
-  $('roam-note').textContent = roam.following ? 'Nova is following the wrist tag.'
-    : roam.canFollow ? 'Hold an arrow to drive. Let go to stop.' : 'Hold an arrow to drive. Let go to stop. Following needs the wrist tag, which is not set up yet.'
+  $('roam-note').textContent = roam.following ? 'Nova is following the tag.'
+    : roam.canFollow ? 'Hold an arrow to drive. Let go to stop.' : 'Hold an arrow to drive. Let go to stop. Following needs the tag, which is not set up yet.'
   const why = STOPS[roam.stop] ?? ''
   if ($('roam-stop').textContent !== why) $('roam-stop').textContent = why // unchanged words are not read out again
   // An arrow held from before the stop must not drive Nova off once the go button is pressed.
@@ -301,3 +302,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) letGo
 
 // Last, as a browser without a base station answers at once, and that needs everything above.
 const link = connect(hear)
+keepAsApp()

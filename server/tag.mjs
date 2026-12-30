@@ -1,4 +1,4 @@
-// Reads Nova's two follow radios and works out where the wrist tag is, for body.seen().
+// Reads Nova's two follow radios and works out where the tag is, for body.seen().
 // The line protocol, the sums and what is not verified are in docs/robot.md.
 //
 // Each radio measures its own distance to the tag. The tag's direction comes from the difference

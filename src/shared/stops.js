@@ -10,7 +10,7 @@ export const STOPS = {
   start: 'I am awake! Press the small go button on my back when you are ready for me to move.',
   restart: `I got mixed up, so I stopped. Please ${GO}`, // started again by itself
   link: 'My brain and my wheels lost touch, so I stopped. Please try again.',
-  tag: 'I cannot find your wrist tag. Come closer to me.',
+  tag: 'I cannot find your tag. Come closer to me.',
 }
 // After these the wheels, head, ears and tail all stay off until someone presses the go button.
 export const NEEDS_BUTTON = new Set(['tilt', 'stall', 'fault', 'power', 'start', 'restart'])
