@@ -175,14 +175,6 @@ function Shell() {
           <View style={styles.noticeBox}><Text style={styles.noticeText}>The app could not save the adventure just now. It keeps trying. Ask a grown-up to check that the device has free space.</Text></View>
         </SafeAreaView>
       )}
-      {stuck && (
-        <SafeAreaView style={[StyleSheet.absoluteFill, styles.stuck]}>
-          <Text style={styles.stuckText}>Nova could not open your saved adventure. It is still safe in the app. Ask a grown-up to check that the device has free space, then try again.</Text>
-          <Pressable style={styles.noticeBox} onPress={() => { restarts.current = 0; setStuck(false); setAgain((n) => n + 1) }} accessibilityRole="button">
-            <Text style={styles.noticeText}>Try again</Text>
-          </Pressable>
-        </SafeAreaView>
-      )}
       {screen === 'gate' && <Gate onPass={() => setScreen('grownups')} onBack={() => setScreen('game')} />}
       {(screen === 'grownups' || screen === 'robot') && (
         <SafeAreaView style={styles.cover}>
@@ -202,6 +194,15 @@ function Shell() {
               }}
             />
           )}
+        </SafeAreaView>
+      )}
+      {/* Last, so that it lies over every other screen. */}
+      {stuck && (
+        <SafeAreaView style={[StyleSheet.absoluteFill, styles.stuck]}>
+          <Text style={styles.stuckText}>Nova could not open your saved adventure. It is still safe in the app. Ask a grown-up to check that the device has free space, then try again.</Text>
+          <Pressable style={styles.noticeBox} onPress={() => { restarts.current = 0; setStuck(false); setAgain((n) => n + 1) }} accessibilityRole="button">
+            <Text style={styles.noticeText}>Try again</Text>
+          </Pressable>
         </SafeAreaView>
       )}
     </View>
