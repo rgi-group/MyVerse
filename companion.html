@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nova companion</title>
+<meta name="description" content="Companion screen for the MyVerse space game. Shows Nova the orange robot's face, what it has learned about the player, the current mission and quiz questions, and has a settings area for grown-ups.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffc933">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body class="app">
+<main>
+  <div class="top"><b id="stage">Nova</b><a href="./index.html">Open the game</a></div>
+  <button id="face" aria-label="Nova. Tap to say hello."></button>
+  <p id="say" aria-live="polite">Hello! Tap me.</p>
+  <div id="quiz" class="row"></div>
+  <section>
+    <h2 id="level">Level 1</h2>
+    <div class="bar"><i id="progress" style="width:0"></i></div>
+    <p id="mission"></p>
+  </section>
+  <section><h2>What we like to do</h2><div id="likes"></div></section>
+  <section><h2>What we have learned</h2><p id="learned"></p></section>
+  <section id="gate">
+    <h2 id="gate-title" tabindex="-1">For grown-ups</h2>
+    <p id="gate-words">Ask a grown-up to open the settings.</p>
+    <form id="ask" class="pin" autocomplete="off" hidden>
+      <label>Grown-up PIN, 4 numbers<input id="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required aria-describedby="gate-note"></label>
+      <button class="teal">Open</button>
+      <p class="small">Forgotten the PIN? The README tells what to do.</p>
+    </form>
+    <form id="unlock" class="pin" hidden>
+      <label><span>First, what is <b id="sum"></b>?</span><input id="gate-answer" type="number" inputmode="numeric" required></label>
+      <button class="teal">Next</button>
+    </form>
+    <form id="choose" class="pin" autocomplete="off" hidden>
+      <label>New PIN, 4 numbers<input id="pin-new" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required aria-describedby="gate-note"></label>
+      <label>The same PIN again<input id="pin-again" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required aria-describedby="gate-note"></label>
+      <button class="teal">Save PIN</button>
+      <p class="small" id="pin-kept"></p>
+    </form>
+    <p id="gate-note" role="status"></p>
+  </section>
+  <section id="calm" hidden>
+    <h2>Robot moving</h2>
+    <p class="small">Anyone may switch the robot off.</p>
+    <button id="calm-off" class="red">Switch the robot off</button>
+    <p id="calm-note" role="status"></p>
+    <p id="calm-stop" role="status"></p>
+  </section>
+  <section id="roam" hidden>
+    <h2>Drive Nova</h2>
+    <p class="small" id="roam-note"></p>
+    <div id="pad" role="group" aria-label="Drive Nova">
+      <button data-x="0" data-y="1" aria-label="Forward">&#9650;</button>
+      <button data-x="-1" data-y="0" aria-label="Turn left">&#9664;</button>
+      <button id="halt" class="teal">Stop</button>
+      <button data-x="1" data-y="0" aria-label="Turn right">&#9654;</button>
+      <button data-x="0" data-y="-1" aria-label="Back">&#9660;</button>
+    </div>
+    <p id="roam-stop" role="status"></p>
+    <button id="follow" aria-pressed="false">Follow me</button>
+  </section>
+  <p id="unsaved" role="alert" hidden>New progress is not being saved right now. The storage may be full.</p>
+  <p id="unerased" role="alert" hidden>Starting over is not saved yet. If the power goes off now, the old adventure comes back.</p>
+  <section id="settings" hidden>
+    <h2 id="settings-title" tabindex="-1">Settings</h2>
+    <label>Player nickname (please avoid a full name)<input id="nickname" type="text" maxlength="16"></label>
+    <label class="on"><input id="voice" type="checkbox">Nova speaks out loud</label>
+    <p class="small" id="voice-note" role="status"></p>
+    <label class="on"><input id="sound" type="checkbox">Game sounds</label>
+    <label class="on"><input id="motion" type="checkbox">Robot may move its head, ears and tail</label>
+    <p class="small" id="motion-note" role="status"></p>
+    <label class="on"><input id="roam-on" type="checkbox">Robot may drive around (clear the floor and stay nearby)</label>
+    <p class="small" id="roam-on-note" role="status"></p>
+    <p class="small">Each time it starts, Nova stays still until someone presses the small go button on its back. Switching off and on does not replace that press. If the go button is broken, Nova stays still until it is mended. The power button also cuts off the base station inside Nova. If you can, shut that down first with <code>sudo poweroff</code>.</p>
+    <label>Nova gets sleepy after<select id="playMinutes"><option value="0">No limit</option><option value="20">20 minutes a day</option><option value="30">30 minutes a day</option><option value="45">45 minutes a day</option><option value="60">1 hour a day</option></select></label>
+    <h3>Nova's look</h3>
+    <p id="look-words"></p>
+    <ol id="look-steps"></ol>
+    <p class="small">The pieces pull off and click on by hand. Nova does not move for this. Keep small pieces away from children under 3.</p>
+    <p class="small" id="where"></p>
+    <button id="reset">Start over</button>
+    <p class="small">The settings lock by themselves after 5 minutes.</p>
+    <div class="row"><button id="pin-lock" class="teal">Lock now</button><button id="pin-change">Change PIN</button><button id="pin-remove">Remove PIN</button></div>
+  </section>
+</main>
+<script type="module" src="/src/companion/main.js"></script>
+</body>
+</html>
