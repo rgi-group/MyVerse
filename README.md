@@ -58,7 +58,7 @@ This has been checked in a phone-sized browser on a computer, not yet on a real 
 
 The adventure kept on the device and the one on a base station are two separate adventures, as on the web.
 
-To work on it you need Node 22.13 or later (Expo asks for a little more than the game does):
+To work on it you need a Node version Expo accepts, which is a little more than the game asks for: 22.13 or later within Node 22, 24.3 or later within Node 24, or Node 26 or later.
 
 ```
 npm install

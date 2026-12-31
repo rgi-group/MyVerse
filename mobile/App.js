@@ -7,7 +7,7 @@ import { useAssets } from 'expo-asset'
 import { useKeepAwake } from 'expo-keep-awake'
 import * as Speech from 'expo-speech'
 import Storage from 'expo-sqlite/kv-store'
-import { baseAddress, samePage } from './lib/address'
+import { baseAddress, pageHost, samePage } from './lib/address'
 import { question, passes } from './lib/gate'
 import { hear, kept, message, missed, put, start } from './lib/pages'
 
@@ -41,7 +41,7 @@ function Shell() {
 
   const remote = !!base && found
   const own = useMemo(() => (assets ?? []).map((a) => a.localUri).filter(Boolean), [assets])
-  const pages = remote ? { game: `http://${base}/`, companion: `http://${base}/companion.html` } : { game: own[0], companion: own[1] }
+  const pages = remote ? { game: `http://${pageHost(base)}/`, companion: `http://${pageHost(base)}/companion.html` } : { game: own[0], companion: own[1] }
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => { if (s !== 'active') Speech.stop() })
@@ -60,11 +60,14 @@ function Shell() {
   // a page's newer copy is not replaced by the app's older one at the next start.
   const waiting = useRef(new Map())
   const [unsaved, setUnsaved] = useState(false)
+  const [stuck, setStuck] = useState(false) // the kept adventure would not go into a page: play waits
   const everyPage = (code) => { for (const r of [game, companion]) r.current?.injectJavaScript(code) }
   const keep = useCallback((k, v) => {
     try {
       v === null ? Storage.removeItemSync(k) : Storage.setItemSync(k, v)
-      if (waiting.current.delete(k)) everyPage(kept(k))
+      // Told every time: a page may still hold a note of a save missed before the app last started.
+      waiting.current.delete(k)
+      everyPage(kept(k))
     } catch {
       if (!waiting.current.has(k)) everyPage(missed(k))
       waiting.current.set(k, v)
@@ -99,9 +102,9 @@ function Shell() {
       for (const [k, v] of Object.entries(saved.current)) mine?.injectJavaScript(put(k, v))
       for (const k of waiting.current.keys()) mine?.injectJavaScript(missed(k))
     } else if (m.t === 'norestore') {
-      // The page does not hold the kept adventure, and saves nothing to the app. Start it again, twice at most.
+      // The page does not hold the kept adventure, and saves nothing to the app. Start it again, twice at most, then stop play and ask.
       if (restarts.current++ < 2) setAgain((n) => n + 1)
-      else setUnsaved(true)
+      else setStuck(true)
     }
   }, [remote, keep])
 
@@ -170,6 +173,14 @@ function Shell() {
       {unsaved && screen === 'game' && (
         <SafeAreaView style={styles.notice} pointerEvents="none">
           <View style={styles.noticeBox}><Text style={styles.noticeText}>The app could not save the adventure just now. It keeps trying. Ask a grown-up to check that the device has free space.</Text></View>
+        </SafeAreaView>
+      )}
+      {stuck && (
+        <SafeAreaView style={[StyleSheet.absoluteFill, styles.stuck]}>
+          <Text style={styles.stuckText}>Nova could not open your saved adventure. It is still safe in the app. Ask a grown-up to check that the device has free space, then try again.</Text>
+          <Pressable style={styles.noticeBox} onPress={() => { restarts.current = 0; setStuck(false); setAgain((n) => n + 1) }} accessibilityRole="button">
+            <Text style={styles.noticeText}>Try again</Text>
+          </Pressable>
         </SafeAreaView>
       )}
       {screen === 'gate' && <Gate onPass={() => setScreen('grownups')} onBack={() => setScreen('game')} />}
@@ -284,5 +295,7 @@ const styles = StyleSheet.create({
   buttonText: { fontFamily: round, fontSize: 18, fontWeight: '800', color: '#241a2e' },
   notice: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', padding: 12 },
   noticeBox: { maxWidth: 520, backgroundColor: ORANGE, borderRadius: 18, borderWidth: 3, borderColor: '#241a2e', paddingHorizontal: 16, paddingVertical: 10 },
+  stuck: { backgroundColor: '#0b0d24', alignItems: 'center', justifyContent: 'center', padding: 24, gap: 20 },
+  stuckText: { maxWidth: 520, fontFamily: round, fontSize: 20, lineHeight: 28, fontWeight: '700', color: '#fff', textAlign: 'center' },
   noticeText: { fontFamily: round, fontSize: 16, lineHeight: 22, fontWeight: '700', color: '#241a2e' },
 })

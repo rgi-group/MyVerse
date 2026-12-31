@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bridge } from '../src/app/bridge.js'
-import { baseAddress, samePage } from '../mobile/lib/address.js'
+import { baseAddress, samePage, pageHost } from '../mobile/lib/address.js'
 import { question, passes } from '../mobile/lib/gate.js'
 import { message, put, hear, start, missed, kept } from '../mobile/lib/pages.js'
 import { speak } from '../src/shared/face.js'
@@ -164,7 +164,10 @@ test('in the app Nova speaks with the device voice', (t) => {
 test('only home-network addresses are taken for the base station', () => {
   assert.equal(baseAddress('192.168.1.20:8080'), '192.168.1.20:8080')
   assert.equal(baseAddress(' http://10.0.0.7/ '), '10.0.0.7:8080')
-  assert.equal(baseAddress('nova.local:80'), 'nova.local', 'the device leaves the usual port off, so the app does too')
+  assert.equal(baseAddress('nova.local:80'), 'nova.local:80')
+  assert.equal(baseAddress(baseAddress('nova.local:80')), 'nova.local:80', 'read back from storage, the port is still 80')
+  assert.equal(pageHost('nova.local:80'), 'nova.local', 'the device leaves the usual port off a link, so the app does too')
+  assert.equal(pageHost('nova.local:8080'), 'nova.local:8080')
   assert.equal(baseAddress('0xbeef.local'), '0xbeef.local:8080')
   assert.equal(baseAddress('172.31.255.1:9000'), '172.31.255.1:9000')
   assert.equal(baseAddress('Nova.local'), 'nova.local:8080')
