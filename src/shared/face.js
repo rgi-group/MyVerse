@@ -1,3 +1,4 @@
+import { inApp, tellApp } from './app.js'
 // Nova's face, drawn to match the robot scientist: two round LED eyes in a dark visor on an
 // orange head, with lab goggles pushed up on the forehead.
 const EYES = {
@@ -28,6 +29,8 @@ export function drawFace(el, mood = 'happy') {
 }
 
 export function speak(text) {
+  // The app speaks with the device's own voice: a page inside an app is often not allowed one.
+  if (inApp()) return tellApp({ t: 'say', text: text || '' })
   const s = globalThis.speechSynthesis
   if (!s) return
   s.cancel()

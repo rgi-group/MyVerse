@@ -46,6 +46,31 @@ Phones only let a page keep itself for use with no connection, and only offer **
 
 This has been checked in a phone-sized browser on a computer, not yet on a real phone.
 
+## The iPhone, iPad and Android app
+
+`mobile/` is a real app for the App Store and Google Play, made with Expo. It carries the whole game and the grown-up screen inside it, so it plays with no connection, and it adds what a web page cannot do well on a phone:
+
+- **The adventure is kept by the app**, in the app's own storage, not in the browser's. A phone can clear a web page's storage; it does not clear this.
+- **Nova speaks with the device's own voice.**
+- **The screen stays awake** while the game is open.
+- **For grown-ups** is a button in the logbook. It asks a sum first, then opens the grown-up screen. The grown-up PIN still protects the settings.
+- **Robot**, on the grown-up screen, takes the base station's address. Only an address on the home network is accepted (such as `192.168.1.20:8080` or `nova.local`). The game and the adventure then come from the base station, as they do in a browser. If the base station does not answer, the app says so and plays the adventure kept on the device.
+
+The adventure kept on the device and the one on a base station are two separate adventures, as on the web.
+
+To work on it, with Node 22.12 or later:
+
+```
+npm install
+cd mobile
+npm install
+npm start
+```
+
+`npm start` first builds the two pages into `mobile/assets/web/` (`npm run build:app` in the top folder does only that), then starts Expo. Scan the code it shows with the Expo Go app. Store builds are made in the cloud with `npx eas-cli@latest build`; the build makes the pages itself.
+
+The app has not been run on a real iPhone, iPad or Android device yet. What has been checked: the two pages run from single files with a stand-in for the app, the app's code bundles for iOS and Android, and the settings pass Expo's checks. Before the first store build, set your own `bundleIdentifier` and `package` in `mobile/app.json`.
+
 ## Put it in the robot
 
 See [docs/robot.md](docs/robot.md) for parts, wiring, the Raspberry Pi set-up, the Arduino sketch and the safety tests to do first. The body has not been built or tested yet. Tie long hair back when playing on the floor near it.
@@ -108,11 +133,14 @@ Opening the universe to other families needs accounts, moderation and legal work
 |---|---|
 | `src/shared` | Rules used everywhere: Nova's brain, DNA, planets, shared universe |
 | `src/game` | The 3D game |
-| `src/companion` | The phone app |
+| `src/companion` | The companion and grown-up screen |
+| `src/app` | What the two pages need inside the iPhone, iPad and Android app: saving through the app, and the star map carried in the page |
+| `mobile` | The iPhone, iPad and Android app (Expo) |
 | `public` | The star map, planet pictures, the app card and pictures for a phone's home screen, and `sw.js`, which keeps the game for use with no connection |
 | `server` | Base station on the Raspberry Pi, the link to the body, and the reader for the follow tag (`tag.mjs`) |
 | `firmware` | Arduino sketch: wheels, servos, eyes and the sensors that stop the robot. `firmware/tag` is the sketch for the follow radios |
 | `scripts/tag-bench.mjs` | Bench test for the follow radios: can they tell left from right? |
+| `scripts/build-app.mjs` | Builds the two pages the app carries (`npm run build:app`) |
 | `scripts/build-data.mjs` | Rebuilds the star map from the catalogs (`npm run data`) |
 
 `npm test` runs the tests. `npm run dev` with `npm start` gives live reload.

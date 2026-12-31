@@ -1,3 +1,4 @@
+import '../shared/host.js' // first, so the app can put the saved adventure in place before anything reads it
 import * as THREE from 'three'
 import { createGalaxy, LANDMARKS, LY } from './galaxy.js'
 import { createSystem, planetPalette } from './system.js'
@@ -21,6 +22,7 @@ import { nameChoices } from '../shared/names.js'
 import { connect } from '../shared/link.js'
 import { keep, settled, restarted, lost, dropped, leave } from './kept.js'
 import { drawFace, speak } from '../shared/face.js'
+import { inApp, tellApp } from '../shared/app.js'
 
 const $ = (id) => document.getElementById(id)
 // Tiny element builder. Text always goes in as text, never as markup.
@@ -659,6 +661,9 @@ $('log').onclick = () => {
     el('b', { textContent: b.name }), el('span', { textContent: b.earned ? `${b.text}. Earned!` : b.need > 1 ? `${b.text} (${b.have} of ${b.need})` : b.text })))))
   $('logbook').showModal()
 }
+
+// In the app the grown-up screen is a second page, which the app opens after its own check.
+if (inApp()) { $('grownups').hidden = false; $('grownups').onclick = () => { $('logbook').close(); tellApp({ t: 'grownups' }) } }
 
 $('goto').onclick = () => { $('search').value = ''; listPlaces(); $('places').showModal() }
 $('search').oninput = (e) => listPlaces(e.target.value)

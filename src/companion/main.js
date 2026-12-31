@@ -1,3 +1,4 @@
+import '../shared/host.js' // first, so the app can put the saved adventure in place before anything reads it
 import { connect } from '../shared/link.js'
 import { drawFace, speak } from '../shared/face.js'
 import { STOPS, NEEDS_BUTTON } from '../shared/stops.js'

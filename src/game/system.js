@@ -1,3 +1,4 @@
+import { file } from '../shared/files.js'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { rng } from '../shared/rng.js'
@@ -38,7 +39,7 @@ const noisePlanet = (p) => {
 }
 const loader = new THREE.TextureLoader()
 function mapped(name) {
-  const map = loader.load(`./planets/${name}.webp`)
+  const map = loader.load(file(`planets/${name}.webp`))
   map.colorSpace = THREE.SRGBColorSpace
   return new THREE.MeshStandardMaterial({ map, roughness: 0.95 })
 }
@@ -47,7 +48,7 @@ function ringMesh(radius, p) {
   const inner = radius * 1.25, outer = radius * 2.3
   const g = new THREE.RingGeometry(inner, outer, 96, 1), uv = g.attributes.uv, q = g.attributes.position
   for (let i = 0; i < uv.count; i++) uv.setXY(i, (Math.hypot(q.getX(i), q.getY(i)) - inner) / (outer - inner), 0.5)
-  const map = loader.load('./planets/ring.webp')
+  const map = loader.load(file('planets/ring.webp'))
   map.colorSpace = THREE.SRGBColorSpace
   const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, transparent: true, depthWrite: false, color: p.real ? '#ffffff' : planetPalette(p)[1] }))
   m.rotation.x = -Math.PI / 2

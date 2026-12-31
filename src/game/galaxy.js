@@ -1,3 +1,4 @@
+import { read } from '../shared/files.js'
 import * as THREE from 'three'
 import { quality } from './quality.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -116,10 +117,9 @@ export function unknownStars(centre) {
 }
 
 export async function createGalaxy(canvas, onProgress) {
-  const get = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error(`${p}: ${r.status}`); return r }
   const [meta, named, buffer] = await Promise.all([
-    get('./data/meta.json').then((r) => r.json()), get('./data/named.json').then((r) => r.json()),
-    get('./data/stars.bin').then(async (r) => {
+    read('data/meta.json').then((r) => r.json()), read('data/named.json').then((r) => r.json()),
+    read('data/stars.bin').then(async (r) => {
       const chunks = [], reader = r.body.getReader()
       let have = 0
       for (;;) {
