@@ -9,7 +9,7 @@ import * as Speech from 'expo-speech'
 import Storage from 'expo-sqlite/kv-store'
 import { baseAddress, samePage } from './lib/address'
 import { question, passes } from './lib/gate'
-import { hear, message, put, start } from './lib/pages'
+import { hear, kept, message, missed, put, start } from './lib/pages'
 
 const BASE_KEY = 'app-base' // the base station's address, when a grown-up has given one
 const NIGHT = '#0d0a14', ORANGE = '#ff5a36', YELLOW = '#ffc933', PAPER = '#fff8ea'
@@ -56,10 +56,32 @@ function Shell() {
     return () => sub.remove()
   }, [screen])
 
+  // Saves the app's storage would not take. They are tried again, and the pages are told, so that
+  // a page's newer copy is not replaced by the app's older one at the next start.
+  const waiting = useRef(new Map())
+  const [unsaved, setUnsaved] = useState(false)
+  const everyPage = (code) => { for (const r of [game, companion]) r.current?.injectJavaScript(code) }
+  const keep = useCallback((k, v) => {
+    try {
+      v === null ? Storage.removeItemSync(k) : Storage.setItemSync(k, v)
+      if (waiting.current.delete(k)) everyPage(kept(k))
+    } catch {
+      if (!waiting.current.has(k)) everyPage(missed(k))
+      waiting.current.set(k, v)
+    }
+    setUnsaved(waiting.current.size > 0)
+  }, [])
+  useEffect(() => {
+    if (!unsaved) return undefined
+    const t = setInterval(() => { for (const [k, v] of [...waiting.current]) keep(k, v) }, 5000)
+    return () => clearInterval(t)
+  }, [unsaved, keep])
+
+  const restarts = useRef(0) // how often a page was started again because the kept adventure did not reach it
   const onMessage = useCallback((from, e) => {
     const m = message(e.nativeEvent.data, { remote })
     if (!m) return
-    const other = (from === 'game' ? companion : game).current
+    const mine = (from === 'game' ? game : companion).current, other = (from === 'game' ? companion : game).current
     if (m.t === 'say') {
       Speech.stop()
       if (m.text) Speech.speak(m.text, { language: 'en', pitch: 1.4, rate: 0.95 })
@@ -68,11 +90,20 @@ function Shell() {
     } else if (m.t === 'save') {
       if (m.v === null) delete saved.current[m.k]
       else saved.current[m.k] = m.v
-      // The page keeps its own copy too, so a save that fails here is tried again with the next one.
-      try { m.v === null ? Storage.removeItemSync(m.k) : Storage.setItemSync(m.k, m.v) } catch { /* see above */ }
+      keep(m.k, m.v)
       other?.injectJavaScript(put(m.k, m.v))
     } else if (m.t === 'cast') other?.injectJavaScript(hear(m.name, m.data))
-  }, [remote])
+    else if (m.t === 'ready') {
+      // What was saved while this page was starting, and what the app still has to keep.
+      restarts.current = 0
+      for (const [k, v] of Object.entries(saved.current)) mine?.injectJavaScript(put(k, v))
+      for (const k of waiting.current.keys()) mine?.injectJavaScript(missed(k))
+    } else if (m.t === 'norestore') {
+      // The page does not hold the kept adventure, and saves nothing to the app. Start it again, twice at most.
+      if (restarts.current++ < 2) setAgain((n) => n + 1)
+      else setUnsaved(true)
+    }
+  }, [remote, keep])
 
   // Only the app's own pages and the chosen base station are ever shown. The grown-up screen's
   // link back to the game closes that screen instead of loading the game a second time.
@@ -94,6 +125,7 @@ function Shell() {
       originWhitelist={['*']}
       onShouldStartLoadWithRequest={(req) => guard(name, req)}
       onMessage={(e) => onMessage(name, e)}
+      injectedJavaScriptObject={remote ? undefined : { saved: saved.current }}
       injectedJavaScriptBeforeContentLoaded={remote ? 'true;' : start(saved.current)}
       // The base station did not answer: play on with the adventure kept here.
       onError={() => { if (remote) setFound(false) }}
@@ -133,6 +165,11 @@ function Shell() {
           <Pressable style={styles.noticeBox} onPress={() => { setFound(true); setAgain((n) => n + 1) }} accessibilityRole="button">
             <Text style={styles.noticeText}>Nova's base station did not answer. Playing without the robot. Tap to try again.</Text>
           </Pressable>
+        </SafeAreaView>
+      )}
+      {unsaved && screen === 'game' && (
+        <SafeAreaView style={styles.notice} pointerEvents="none">
+          <View style={styles.noticeBox}><Text style={styles.noticeText}>The app could not save the adventure just now. It keeps trying. Ask a grown-up to check that the device has free space.</Text></View>
         </SafeAreaView>
       )}
       {screen === 'gate' && <Gate onPass={() => setScreen('grownups')} onBack={() => setScreen('game')} />}

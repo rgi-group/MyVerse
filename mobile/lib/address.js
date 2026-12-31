@@ -7,14 +7,16 @@ const privateNumber = (h) => {
   const [a, b] = p.map(Number)
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
 }
-// Gives 'host:port', or null when the text is not a home-network address.
+// Gives 'host:port' (or 'host' alone for port 80), or null when the text is not a home-network address.
 export function baseAddress(text) {
   const m = /^(?:http:\/\/)?([^/:\s]+)(?::(\d{1,5}))?\/?$/.exec(String(text ?? '').trim().toLowerCase())
   if (!m) return null
   const host = m[1], port = m[2] === undefined ? 8080 : +m[2]
   if (port < 1 || port > 65535) return null
-  if (/^[\d.]+$/.test(host) ? !privateNumber(host) : !HOME_NAME.test(host) || /^\d+$/.test(host)) return null
-  return `${host}:${port}`
+  // A name made of digits alone, or written like a hexadecimal number, is read as a number address.
+  if (/^[\d.]+$/.test(host) ? !privateNumber(host) : !HOME_NAME.test(host) || /^(\d+|0x[\da-f]*)$/.test(host)) return null
+  // The usual web port is left off, as the device leaves it off when it names the page.
+  return port === 80 ? host : `${host}:${port}`
 }
 // Whether two addresses are the same page. A device can name one stored file in two ways
 // (with and without a leading folder), so stored pages are told apart by their file name.
